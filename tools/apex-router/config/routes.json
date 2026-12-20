@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-21",
+  "description": "Route table for the Apex 5 router. Hand-maintained rules; nothing here writes to official app folders.",
+  "references": {
+    "official_game_table": "C:\\Program Files\\Flydigi Space Station\\Configs\\Controller\\Trigger\\adapterTriggerGames.json",
+    "asb_supported_games": "E:\\ApexSenseBridge-Pulse\\Data\\supported_games.json",
+    "read_only": true
+  },
+  "defaults": {
+    "mode": "passthrough",
+    "official_submode": null,
+    "notes": "Unmatched executables fall back to passthrough: no virtual controller is created."
+  },
+  "paths": {
+    "asb_candidates": [
+      "E:\\ApexSenseBridge-Pulse"
+    ],
+    "hidhide_cli": "C:\\Program Files\\Nefarius Software Solutions\\HidHide\\x64\\HidHideCLI.exe",
+    "official_game_table": "C:\\Program Files\\Flydigi Space Station\\Configs\\Controller\\Trigger\\adapterTriggerGames.json",
+    "space_station_dir": "C:\\Program Files\\Flydigi Space Station",
+    "fx_port": 3241
+  },
+  "monitor_executables": [
+    "ForzaHorizon6.exe",
+    "F1_24.exe",
+    "tlou-ii.exe",
+    "Wuthering Waves.exe",
+    "Client-Win64-Shipping.exe",
+    "SB-Win64-Shipping.exe",
+    "r5apex.exe",
+    "r5apex_dx12.exe",
+    "ds.exe",
+    "HTGame.exe",
+    "xcx.exe",
+    "fefw.exe"
+  ],
+  "routes": [
+    {
+      "id": "forza-horizon-6-official-mod",
+      "mode": "official",
+      "official_submode": "mod",
+      "executables": [
+        "ForzaHorizon6.exe"
+      ],
+      "notes": "Racing default: official Forza telemetry mod path. Official table ProcessGameName: ForzaHorizon6. Not installed on this machine."
+    },
+    {
+      "id": "f1-24-official-mod",
+      "mode": "official",
+      "official_submode": "mod",
+      "executables": [
+        "F1_24.exe"
+      ],
+      "notes": "Racing default: official F1 24 mod path. Official table ExeName: F1_24.exe. Not installed on this machine."
+    },
+    {
+      "id": "tlou2-community",
+      "mode": "community",
+      "official_submode": null,
+      "executables": [
+        "tlou-ii.exe"
+      ],
+      "notes": "The Last of Us Part II Remastered. Non-racing game with native DualSense support; routing rule prefers community when a game has native DualSense adaptation. Official table has a DS entry, but official DS mode can limit macros and back paddles. ASB supports adaptive triggers and haptics for tlou-ii.exe."
+    },
+    {
+      "id": "wuthering-waves-community",
+      "mode": "community",
+      "official_submode": null,
+      "executables": [
+        "Wuthering Waves.exe"
+      ],
+      "notes": "Wuthering Waves. Tested by the author with community mode: grip haptics worked and back buttons/macros stayed usable. Official mode showed no adaptive triggers on this game. Non-racing game with native DualSense support, so community is the default."
+    },
+    {
+      "id": "stellar-blade-community",
+      "mode": "community",
+      "official_submode": null,
+      "executables": [
+        "SB-Win64-Shipping.exe"
+      ],
+      "notes": "Stellar Blade. Tested by the author with community mode: adaptive triggers and grip haptics both worked. Not in the official table; ASB supported game. Community backend via ApexSenseBridgeTray."
+    },
+    {
+      "id": "death-stranding-dc-community",
+      "mode": "community",
+      "official_submode": null,
+      "executables": [
+        "ds.exe"
+      ],
+      "notes": "Death Stranding Director's Cut. ASB supports adaptive triggers and haptics; official table only has the XGameMonitor desktop mod. Non-racing game with native DualSense support, so community wins."
+    },
+    {
+      "id": "neverness-to-everness-community",
+      "mode": "community",
+      "official_submode": null,
+      "executables": [
+        "HTGame.exe"
+      ],
+      "notes": "Neverness To Everness. Not in official table; ASB supported game with adaptive triggers and haptics. Community backend via ApexSenseBridgeTray."
+    },
+    {
+      "id": "xcx-passthrough",
+      "mode": "passthrough",
+      "official_submode": null,
+      "executables": [
+        "xcx.exe"
+      ],
+      "notes": "XCX. Not a known DualSense-native game and no ASB support; passthrough creates no virtual controller."
+    },
+    {
+      "id": "fefw-passthrough",
+      "mode": "passthrough",
+      "official_submode": null,
+      "executables": [
+        "fefw.exe"
+      ],
+      "notes": "fefw recompilation. Not a known DualSense-native game and no ASB support; passthrough creates no virtual controller."
+    },
+    {
+      "id": "apex-legends-passthrough",
+      "mode": "passthrough",
+      "official_submode": null,
+      "executables": [
+        "r5apex.exe",
+        "r5apex_dx12.exe"
+      ],
+      "notes": "Online anti-cheat game: first-version policy is passthrough; no virtual controller injection."
+    }
+  ]
+}

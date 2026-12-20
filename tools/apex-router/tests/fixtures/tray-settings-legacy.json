@@ -1,0 +1,41 @@
+{
+  "AutoDetectGames": true,
+  "TriggerOnAdaptiveTriggers": true,
+  "TriggerOnHapticFeedback": true,
+  "EnableNotifications": true,
+  "EnableRumble": true,
+  "SyncLightbar": false,
+  "ZoneEmulation": true,
+  "Apex6Rate2kHz": true,
+  "HapticThresholdPercent": 12,
+  "TriggerStrengthPercent": 100,
+  "VibrationStrengthPercent": 100,
+  "Apex4GyroStrengthPercent": 100,
+  "Apex4GyroYawStrengthPercent": 100,
+  "GameExecutables": { "samplegame": "C:\\Games\\Sample\\Game.exe" },
+  "InitializationTimeoutSeconds": 20,
+  "Language": "auto",
+  "SendVersionStats": true,
+  "InstallId": null,
+  "SupportHintShown": false,
+  "ExcludedGames": [ "excluded-game" ],
+  "ManualFixAllowedGames": [],
+  "ApexProfileSlots": { "samplegame": 3 },
+  "GameTunings": { "samplegame": { "TriggerStrengthPercent": 80, "VibrationStrengthPercent": 90, "HapticThresholdPercent": 10 } },
+  "ControllerCalibrations": {
+    "apex5": {
+      "TriggerStrengthPercent": 100,
+      "VibrationStrengthPercent": 100,
+      "HapticThresholdPercent": 12,
+      "EnableRumble": true,
+      "SyncLightbar": true,
+      "LightbarBrightnessPercent": 100,
+      "GyroStrengthPercent": 100,
+      "GyroYawStrengthPercent": 100
+    }
+  },
+  "SelectedControllerKey": null,
+  "UpdateAttemptVersion": null,
+  "UpdatePackageFailedVersion": null,
+  "FutureUnknownField": { "keep": [1, 2, 3] }
+}

@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-20T00:00:00.0000000+08:00",
+  "mode": "mock",
+  "admin": { "is_admin": false },
+  "asb": {
+    "processes": [],
+    "bridge_active": false,
+    "tray_running": false,
+    "engine_running": false,
+    "control_running": false,
+    "viiper_running": false,
+    "updater_running": false,
+    "other_running": false,
+    "any_related": false
+  },
+  "virtual_devices": {
+    "dualsense_054c_0ce6": { "present": false, "count": 0, "devices": [] },
+    "apex6_37d7_2502": { "present": false, "count": 0, "devices": [] }
+  },
+  "physical_apex5": { "present": true, "visible": true, "count": 10, "devices": [] },
+  "official": {
+    "service": {
+      "name": "Flydigi Space Station Service",
+      "found": true,
+      "state": "Running",
+      "start_mode": "Manual",
+      "pid": 5900,
+      "error": null
+    },
+    "service_process_running": true,
+    "ui_process_running": true,
+    "processes": [
+      { "name": "Flydigi Space Station.exe", "pid": 6100, "role": "ui", "path": "C:\\Program Files\\Flydigi Space Station\\Flydigi Space Station.exe" }
+    ],
+    "ui_processes": [
+      { "name": "Flydigi Space Station.exe", "pid": 6100, "role": "ui", "path": "C:\\Program Files\\Flydigi Space Station\\Flydigi Space Station.exe" }
+    ]
+  },
+  "hidhide": {
+    "available": true,
+    "cli_path": "C:\\Program Files\\Nefarius Software Solutions\\HidHide\\x64\\HidHideCLI.exe",
+    "cloak_state_raw": "--cloak-off",
+    "cloak_on": false,
+    "inv_state_raw": "--inv-off",
+    "inverse_on": false,
+    "hidden_devices": [],
+    "hidden_apex5_entries": [],
+    "apps": [],
+    "errors": []
+  },
+  "fx": {
+    "processes": [],
+    "count": 0,
+    "port_3241_listening": false,
+    "listeners": [],
+    "xhaptics_processes": [],
+    "xhaptics_running": false
+  },
+  "game": {
+    "checked": true,
+    "query": null,
+    "exe": null,
+    "running": false,
+    "explicit_running": false,
+    "configured_running": false,
+    "processes": [],
+    "configured_matches": [],
+    "matched_route": null
+  },
+  "errors": [],
+  "warnings": []
+}
