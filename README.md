@@ -23,7 +23,7 @@
 
 把八爪鱼5 接到 PC 上时，很多游戏只认 Xbox 手柄，没有 DualSense 那套自适应扳机和精细震动；[ApexSenseBridge](https://github.com/ReynArts/ApexSenseBridge) 用一个虚拟 DualSense 把这些效果翻成八爪鱼5 能执行的形式，而且不像官方空间站的 DualSense 模式那样把宏、背键和配置切换接管掉。它缺的一件事是**系统声音**：游戏不发震动时，手柄就完全安静。本分支补上这一点——听前台游戏的输出声音，把低频转成握把震动、把持续音量和按压扳机合成扳机反馈；游戏自己发震动和扳机效果时，原生效果优先。
 
-Audio Assist **默认关闭**，要显式打开才生效。实现说明见 [docs/audio-assist.md](docs/audio-assist.md)。
+Audio Assist 在引擎里默认关闭；Pulse 首次配置会把它打开，之后可以在 Tray 的 `设置` → `Pulse` 卡片里随时开关。实现说明见 [docs/audio-assist.md](docs/audio-assist.md)。
 
 ## 八爪鱼 5 上的一部分八爪鱼 6 Pro 特性
 
@@ -49,17 +49,18 @@ Audio Assist 是本分支独有的补位，不是 6 Pro 的原生触觉；八爪
 
 1. 到 [Releases](https://github.com/Zey0829/ApexSenseBridge-Pulse/releases) 下载 `ApexSenseBridge-Pulse-Setup-1.2.0-pulse.exe`，双击，一路下一步。安装器会装程序、usbip-win2 0.9.8.0、HidHide 1.5.230 驱动、桌面快捷方式、开始菜单、开机后台待命，并按需把 `Flydigi Space Station Service` 设为开机启动（官方赛车路线用）。
 2. 如果这次新装了驱动，重启 Windows。
-3. 之后不用再打开任何窗口：开机后 Pulse 在后台待命，启动游戏即可。
+3. 之后不用再打开任何窗口：开机后 Pulse 在后台待命，启动游戏即可。要调开关时双击桌面图标，顶部切到 `设置`，左侧 `Pulse` 卡片里有 `系统声音补震动（Audio Assist）`、`自动选路` 两个开关和当前路线状态；Audio Assist 在下次启动桥接会话生效，自动选路改动会立即更新排除清单并在下次启动时按官方表重算。
 
 ## 自动选路规则
 
 - **赛车游戏且飞智空间站支持**（官方游戏表里有、并且名字命中赛车关键词，或写在 `Data/pulse_routes.json` 的 `forced_official_executables`）：走官方路线。Pulse 把这些游戏放进 ASB 的排除清单，不会创建虚拟手柄，扳机交给飞智空间站。
 - **其它被 ApexSenseBridge 游戏库识别的游戏**：走社区路线。Tray 自己发现游戏后创建虚拟 DualSense，并带 `--audio-assist` 开启声音补震动；游戏退出后桥自动停掉、手柄恢复可见。
 - **其它游戏**（包括反作弊网游，见 `forced_passthrough_executables`）：直通，不创建虚拟手柄。
+- **关闭 `自动选路` 后**：不再自动注入官方/直通排除项，立即撤掉上次托管项并回到 ApexSenseBridge 原有自动检测；你自己加的排除项保留。
 
 双击桌面 `ApexSenseBridge Pulse` 打开的是 ASB 主界面；自动选路在后台一直生效，不依赖这个窗口。社区路线启动游戏时，如果飞智空间站窗口还开着，Tray 会先请求它正常关闭；它只是最小化到托盘而没退出时，请从托盘手动退出。飞智空间站的官方自适应扳机第一次需要在空间站里为游戏启用并保存一次，之后随服务自动生效。
 
-规则写在 `Data/pulse_routes.json`，首次运行时会读 `%LOCALAPPDATA%\ApexSenseBridge\tray_settings.json`，备份原文件后写入 `AudioAssist=true` 和自动排除清单，你自己加的排除项和其它设置都保留。日志在 `%LOCALAPPDATA%\ApexSenseBridge\logs\`。
+规则写在 `Data/pulse_routes.json`，其中 `audio_assist`、`auto_detect_games`、`auto_route` 只是首次配置的默认值。Tray 的 `设置` → `Pulse` 卡片里改过的开关会保存到 `%LOCALAPPDATA%\ApexSenseBridge\tray_settings.json`，Pulse 启动器之后会保留你的选择，不再每次开机覆盖；你自己加的排除项和其它设置也都保留。日志在 `%LOCALAPPDATA%\ApexSenseBridge\logs\`。
 
 ## 手动方式（可选）
 

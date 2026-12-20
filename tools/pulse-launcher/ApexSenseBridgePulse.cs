@@ -493,10 +493,24 @@ namespace ApexSenseBridgePulse
 
                 string beforeJson = Serializer.Serialize(settings);
 
-                bool audioAssist = GetBool(routes, "audio_assist", true);
-                bool autoDetect = GetBool(routes, "auto_detect_games", true);
+                bool defaultAudioAssist = GetBool(routes, "audio_assist", true);
+                bool defaultAutoDetect = GetBool(routes, "auto_detect_games", true);
+                bool defaultPulseAutoRouting = GetBool(routes, "auto_route", true);
+                object existingAudioAssist;
+                object existingAutoDetect;
+                object existingPulseAutoRouting;
+                bool audioAssist = TryGetValue(settings, "AudioAssist", out existingAudioAssist)
+                    ? GetBool(settings, "AudioAssist", defaultAudioAssist)
+                    : defaultAudioAssist;
+                bool autoDetect = TryGetValue(settings, "AutoDetectGames", out existingAutoDetect)
+                    ? GetBool(settings, "AutoDetectGames", defaultAutoDetect)
+                    : defaultAutoDetect;
+                bool pulseAutoRouting = TryGetValue(settings, "PulseAutoRouting", out existingPulseAutoRouting)
+                    ? GetBool(settings, "PulseAutoRouting", defaultPulseAutoRouting)
+                    : defaultPulseAutoRouting;
                 settings["AudioAssist"] = audioAssist;
                 settings["AutoDetectGames"] = autoDetect;
+                settings["PulseAutoRouting"] = pulseAutoRouting;
                 if (firstRun || !settings.ContainsKey("TriggerOnAdaptiveTriggers")) settings["TriggerOnAdaptiveTriggers"] = true;
                 if (firstRun || !settings.ContainsKey("TriggerOnHapticFeedback")) settings["TriggerOnHapticFeedback"] = true;
                 if (firstRun || !settings.ContainsKey("EnableRumble")) settings["EnableRumble"] = true;
@@ -514,10 +528,13 @@ namespace ApexSenseBridgePulse
                     if (previousAutoSet.Contains(item)) continue;
                     if (seen.Add(item)) merged.Add(item);
                 }
-                foreach (string item in autoExcluded)
+                if (pulseAutoRouting)
                 {
-                    if (string.IsNullOrWhiteSpace(item)) continue;
-                    if (seen.Add(item)) merged.Add(item);
+                    foreach (string item in autoExcluded)
+                    {
+                        if (string.IsNullOrWhiteSpace(item)) continue;
+                        if (seen.Add(item)) merged.Add(item);
+                    }
                 }
                 settings["ExcludedGames"] = merged.ToArray();
 
@@ -532,6 +549,7 @@ namespace ApexSenseBridgePulse
                     }
                     WriteAtomic(SettingsPath, afterJson);
                     Log("Settings written: " + SettingsPath + " (audioAssist=" + audioAssist.ToString() +
+                        ", pulseAutoRouting=" + pulseAutoRouting.ToString() +
                         ", autoExcluded=" + autoExcluded.Count.ToString(CultureInfo.InvariantCulture) +
                         ", totalExcluded=" + merged.Count.ToString(CultureInfo.InvariantCulture) +
                         (backupPath.Length > 0 ? ", backup=" + backupPath : string.Empty) + ")");

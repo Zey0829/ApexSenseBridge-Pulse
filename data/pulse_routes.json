@@ -3,6 +3,7 @@
   "description": "Automatic routing rules for ApexSenseBridge Pulse. Racing games that Flydigi Space Station supports stay on the official path; other DualSense games stay on the community path; passthrough entries never create a virtual controller. Explicit entries override the keyword heuristic.",
   "audio_assist": true,
   "auto_detect_games": true,
+  "auto_route": true,
   "racing_name_keywords": [
     "forza",
     "f1",
@@ -50,8 +51,9 @@
   ],
   "notes": [
     "The official trigger table at C:\\Program Files\\Flydigi Space Station\\Configs\\Controller\\Trigger\\adapterTriggerGames.json is read at runtime; no file owned by Flydigi is modified.",
-    "Official-route and passthrough executables are added to ASB Tray ExcludedGames before Tray starts. Tray reads settings only at startup.",
-    "Community games are detected by ASB Tray itself (AutoDetectGames=true), with AudioAssist=true so the engine receives --audio-assist.",
+    "The values above are first-run defaults: once tray_settings.json exists, the Tray switches for Audio Assist, Automatic detection and Automatic routing are preserved across launcher restarts.",
+    "Official-route and passthrough executables are added to ASB Tray ExcludedGames before Tray starts when Automatic routing is on. Tray reads settings only at startup; changing the switch in the Tray updates ExcludedGames immediately for the running Tray.",
+    "Community games are detected by ASB Tray itself (AutoDetectGames=true by default), with AudioAssist=true so the engine receives --audio-assist.",
     "Edit force_community_executables or forced_official_executables if a particular game should override the default."
   ]
 }

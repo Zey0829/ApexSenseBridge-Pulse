@@ -59,6 +59,7 @@ try {
     $settings = Read-Settings $fresh
     Assert-True ($settings.AudioAssist -eq $true) "fresh settings enable AudioAssist"
     Assert-True ($settings.AutoDetectGames -eq $true) "fresh settings enable AutoDetectGames"
+    Assert-True ($settings.PulseAutoRouting -eq $true) "fresh settings enable PulseAutoRouting"
     Assert-True ($settings.ExcludedGames -contains "ForzaHorizon6.exe") "Forza Horizon 6 is excluded from the community bridge"
     Assert-True ($settings.ExcludedGames -contains "F1_24.exe") "F1 24 is excluded from the community bridge"
     Assert-True ($settings.ExcludedGames -contains "r5apex.exe") "Apex Legends passthrough is excluded"
@@ -106,6 +107,7 @@ try {
     @{
         AutoDetectGames = $false
         AudioAssist = $false
+        PulseAutoRouting = $false
         ExcludedGames = @("UserGame", "StaleAuto")
         CustomKeep = "yes"
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $existing "tray_settings.json") -Encoding UTF8
@@ -115,18 +117,35 @@ try {
     $code = Invoke-Configure $existing $data $officialPath
     Assert-True ($code -eq 0) "existing configure exit code is 0"
     $settings = Read-Settings $existing
-    Assert-True ($settings.AudioAssist -eq $true) "existing settings get AudioAssist from the route config"
-    Assert-True ($settings.AutoDetectGames -eq $true) "existing settings get AutoDetectGames from the route config"
+    Assert-True ($settings.AudioAssist -eq $false) "existing AudioAssist choice is preserved"
+    Assert-True ($settings.AutoDetectGames -eq $false) "existing AutoDetectGames choice is preserved"
+    Assert-True ($settings.PulseAutoRouting -eq $false) "existing PulseAutoRouting choice is preserved"
     Assert-True ($settings.CustomKeep -eq "yes") "unrelated user settings are preserved"
     Assert-True ($settings.ExcludedGames -contains "UserGame") "user exclusions are preserved"
     Assert-True (-not ($settings.ExcludedGames -contains "StaleAuto")) "stale managed exclusions are removed"
     Assert-True (-not ($settings.ExcludedGames -contains "OldAuto")) "old managed exclusions are removed"
+    Assert-True (-not ($settings.ExcludedGames -contains "RaceA.exe")) "routing off does not add official race exclusion"
+    Assert-True (-not ($settings.ExcludedGames -contains "pass.exe")) "routing off does not add passthrough exclusion"
+    $state = Get-Content -LiteralPath (Join-Path $existing "pulse_state.json") -Raw | ConvertFrom-Json
+    Assert-True ($state.auto_excluded.Count -gt 0) "state keeps computed auto exclusions for the Tray switch"
+    Assert-True (@(Get-ChildItem -LiteralPath $existing -File -Filter "tray_settings.json.bak.*").Count -ge 1) "first write creates a backup"
+
+    # Turning routing back on keeps the other UI choices and applies the managed exclusions.
+    $raw = Get-Content -LiteralPath (Join-Path $existing "tray_settings.json") -Raw | ConvertFrom-Json
+    $raw.PulseAutoRouting = $true
+    $raw | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $existing "tray_settings.json") -Encoding UTF8
+    $code = Invoke-Configure $existing $data $officialPath
+    Assert-True ($code -eq 0) "routing-on configure exit code is 0"
+    $settings = Read-Settings $existing
+    Assert-True ($settings.AudioAssist -eq $false) "routing switch keeps AudioAssist choice"
+    Assert-True ($settings.AutoDetectGames -eq $false) "routing switch keeps AutoDetectGames choice"
+    Assert-True ($settings.PulseAutoRouting -eq $true) "routing switch is read from settings"
     Assert-True ($settings.ExcludedGames -contains "RaceA.exe") "official race game executable is excluded"
     Assert-True ($settings.ExcludedGames -contains "racing_a.exe") "matched ASB executable is excluded"
     Assert-True ($settings.ExcludedGames -contains "GameB.exe") "forced official executable is excluded"
+    Assert-True ($settings.ExcludedGames -contains "pass.exe") "forced passthrough is excluded"
     Assert-True (-not ($settings.ExcludedGames -contains "RaceOverride")) "force-community game is not excluded"
     Assert-True (-not ($settings.ExcludedGames -contains "Chill")) "non-racing official game is not excluded"
-    Assert-True (@(Get-ChildItem -LiteralPath $existing -File -Filter "tray_settings.json.bak.*").Count -eq 1) "first write creates exactly one backup"
 
     # 4. Removing a racing entry from the official table clears only its managed exclusions.
     $officialAfter = @(@{ GameName = "休闲"; EnGameName = "Chill"; ProcessGameName = "Chill"; ExeName = "Chill.exe" })

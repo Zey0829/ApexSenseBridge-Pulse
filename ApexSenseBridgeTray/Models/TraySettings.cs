@@ -67,6 +67,9 @@ namespace ApexSenseBridgeTray.Models
         // Opt-in audio-assist (foreground process loopback -> synthetic trigger
         // vibration and, with rumble enabled, grip haptics). Default off.
         public bool AudioAssist { get; set; }
+        // Pulse automatic routing: the launcher keeps racing/official titles on
+        // the Flydigi Space Station route and passthrough titles excluded.
+        public bool PulseAutoRouting { get; set; }
         public int HapticThresholdPercent { get; set; }
         public int TriggerStrengthPercent { get; set; }
         public int VibrationStrengthPercent { get; set; }
@@ -168,6 +171,7 @@ namespace ApexSenseBridgeTray.Models
             ZoneEmulation = true;
             Apex6Rate2kHz = true;
             AudioAssist = false;
+            PulseAutoRouting = true;
             HapticThresholdPercent = 12;
             TriggerStrengthPercent = 100;
             VibrationStrengthPercent = 100;
@@ -282,6 +286,67 @@ namespace ApexSenseBridgeTray.Models
         {
             SetGameExcluded(normalized, excluded);
             SetGameExcluded(title, excluded);
+        }
+
+        public static List<string> LoadPulseAutoExcluded()
+        {
+            var result = new List<string>();
+            try
+            {
+                var directory = Path.GetDirectoryName(SettingsFilePath);
+                var path = Path.Combine(directory, "pulse_state.json");
+                if (!File.Exists(path)) return result;
+                var state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+                object auto;
+                if (state == null || !state.TryGetValue("auto_excluded", out auto) || auto == null) return result;
+                var items = auto as System.Collections.IEnumerable;
+                if (items == null || auto is string) return result;
+                foreach (var value in items)
+                {
+                    var item = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+                    if (!string.IsNullOrWhiteSpace(item)) result.Add(item.Trim());
+                }
+            }
+            catch
+            {
+            }
+            return result;
+        }
+
+        public void SetPulseAutoRouting(bool enabled, List<string> autoExcluded)
+        {
+            lock (this)
+            {
+                PulseAutoRouting = enabled;
+                if (ExcludedGames == null) ExcludedGames = new List<string>();
+                if (autoExcluded == null) return;
+                foreach (var raw in autoExcluded)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    var item = raw.Trim();
+                    if (enabled)
+                    {
+                        bool exists = false;
+                        foreach (var current in ExcludedGames)
+                        {
+                            if (string.Equals(current, item, StringComparison.OrdinalIgnoreCase))
+                            {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) ExcludedGames.Add(item);
+                    }
+                    else
+                    {
+                        for (int i = ExcludedGames.Count - 1; i >= 0; i--)
+                        {
+                            if (string.Equals(ExcludedGames[i], item, StringComparison.OrdinalIgnoreCase))
+                                ExcludedGames.RemoveAt(i);
+                        }
+                    }
+                }
+            }
         }
 
         public int GetApexProfileSlot(string normalizedOrTitle)

@@ -465,6 +465,7 @@ namespace ApexSenseBridgeTray
             var items = new FrameworkElement[]
             {
                 TileSettingAutoDetect, TileSettingAdaptive, TileSettingHaptic,
+                TileSettingAudioAssist, TileSettingPulseRouting,
                 TileSettingNotifications, TileSettingVersionStats, TileSettingLanguage,
                 BtnOpenControllerTest, BtnPreparedLaunch, BtnReportBug, BtnCheckUpdates
             }.Where(item => item != null);
@@ -1044,6 +1045,8 @@ namespace ApexSenseBridgeTray
                 if (item == TileSettingAutoDetect) OnSettingAutoDetectToggled(null, null);
                 else if (item == TileSettingAdaptive) OnSettingAdaptiveToggled(null, null);
                 else if (item == TileSettingHaptic) OnSettingHapticToggled(null, null);
+                else if (item == TileSettingAudioAssist) OnSettingAudioAssistToggled(null, null);
+                else if (item == TileSettingPulseRouting) OnSettingPulseRoutingToggled(null, null);
                 else if (item == TileSettingNotifications) OnSettingNotificationsToggled(null, null);
                 else if (item == TileSettingVersionStats) OnSettingVersionStatsToggled(null, null);
                 else if (item == TileSettingSyncLightbar) OnSettingSyncLightbarToggled(null, null);
@@ -2934,11 +2937,14 @@ namespace ApexSenseBridgeTray
             UpdateSettingToggle(BadgeSettingAutoDetect, DotSettingAutoDetect, settings.AutoDetectGames);
             UpdateSettingToggle(BadgeSettingAdaptive, DotSettingAdaptive, settings.TriggerOnAdaptiveTriggers);
             UpdateSettingToggle(BadgeSettingHaptic, DotSettingHaptic, settings.TriggerOnHapticFeedback);
+            UpdateSettingToggle(BadgeSettingAudioAssist, DotSettingAudioAssist, settings.AudioAssist);
+            UpdateSettingToggle(BadgeSettingPulseRouting, DotSettingPulseRouting, settings.PulseAutoRouting);
             UpdateSettingToggle(BadgeSettingNotifications, DotSettingNotifications, settings.EnableNotifications);
             UpdateSettingToggle(BadgeSettingVersionStats, DotSettingVersionStats, settings.SendVersionStats);
             UpdateSettingToggle(BadgeSettingSyncLightbar, DotSettingSyncLightbar, displayed.SyncLightbar);
             UpdateSettingToggle(BadgeSettingZoneEmulation, DotSettingZoneEmulation, settings.ZoneEmulation);
             UpdateSettingToggle(BadgeSettingApex6Rate2kHz, DotSettingApex6Rate2kHz, settings.Apex6Rate2kHz);
+            UpdatePulseRouteStatus();
 
             if (PnlSettingCriteria != null)
             {
@@ -3079,6 +3085,38 @@ namespace ApexSenseBridgeTray
             dot.HorizontalAlignment = isChecked ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             dot.Margin = isChecked ? new Thickness(0, 0, 3, 0) : new Thickness(3, 0, 0, 0);
             dot.Fill = isChecked ? Brushes.White : (Brush)FindResource("TextMuted");
+        }
+
+        private void UpdatePulseRouteStatus()
+        {
+            if (TxtPulseRouteStatus == null || settings == null) return;
+            if (!settings.PulseAutoRouting)
+            {
+                TxtPulseRouteStatus.Text = LocalizationManager.Get("Loc_PulseRouteStatusOff");
+                return;
+            }
+            int count = TraySettings.LoadPulseAutoExcluded().Count;
+            TxtPulseRouteStatus.Text = count > 0
+                ? LocalizationManager.Format("Loc_PulseRouteStatusOn", count)
+                : LocalizationManager.Get("Loc_PulseRouteStatusOnPending");
+        }
+
+        private void OnSettingAudioAssistToggled(object sender, MouseButtonEventArgs e)
+        {
+            if (settings == null) return;
+            settings.AudioAssist = !settings.AudioAssist;
+            settings.Save();
+            UpdateSettingsView();
+        }
+
+        private void OnSettingPulseRoutingToggled(object sender, MouseButtonEventArgs e)
+        {
+            if (settings == null) return;
+            var autoExcluded = TraySettings.LoadPulseAutoExcluded();
+            settings.SetPulseAutoRouting(!settings.PulseAutoRouting, autoExcluded);
+            settings.Save();
+            UpdateSettingsView();
+            monitorService?.ForceCheck();
         }
 
         private void OnSettingAutoDetectToggled(object sender, MouseButtonEventArgs e)

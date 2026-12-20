@@ -35,6 +35,11 @@ ApexSenseBridge Pulse 1.2.0-pulse turns the fork into a one-click, always-ready 
 - New `Local\ApexSenseBridge.Tray.Exit.v1` event lets a launcher or uninstaller exit the Tray through
   its normal shutdown path (stops the session, restores the controller, no forced kill).
 
+### Tray switches
+
+- The Tray settings tab now has a Pulse card with **System audio haptics (Audio Assist)** and **Automatic routing** toggles plus a read-only route status row, using the existing SettingRow style and all nine languages.
+- The launcher now treats `audio_assist`, `auto_detect_games` and `auto_route` in `pulse_routes.json` as first-run defaults and preserves the Tray choices across restarts. Turning automatic routing off removes managed exclusions immediately while keeping user exclusions; turning it on restores them and recomputes on the next launch. Audio Assist takes effect on the next bridge session.
+
 ### Version
 
 - Numeric version and release label move to `1.2.0` / `1.2.0-pulse` across the engine, Tray, updater,

@@ -985,6 +985,50 @@
 
                                 <Border Style="{StaticResource SectionCard}">
                                     <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc_SectionPulse}" Style="{StaticResource SectionTitle}"/>
+
+                                        <Border x:Name="TileSettingAudioAssist" Style="{StaticResource SettingRow}" Cursor="Hand"
+                                                MouseLeftButtonDown="OnSettingAudioAssistToggled" ToolTip="{DynamicResource Loc_PulseAudioAssistHint}">
+                                            <DockPanel>
+                                                <Border x:Name="BadgeSettingAudioAssist" DockPanel.Dock="Right" CornerRadius="12" Width="44" Height="24"
+                                                        Background="{DynamicResource ControlBackground}" BorderBrush="{DynamicResource ControlBorder}"
+                                                        BorderThickness="1.5" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="DotSettingAudioAssist" Width="16" Height="16" HorizontalAlignment="Left" Margin="3,0,0,0"
+                                                             Fill="{DynamicResource TextMuted}"/>
+                                                </Border>
+                                                <Path DockPanel.Dock="Left" Data="M 3,9 L 7,9 L 12,5 L 12,19 L 7,15 L 3,15 Z M 15,9 C 17,11 17,13 15,15 M 18,6 C 22,10 22,14 18,18"
+                                                      Style="{StaticResource IconPath}" Width="17" Height="16" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{DynamicResource Loc_PulseAudioAssist}" Style="{StaticResource RowLabel}"/>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <Border x:Name="TileSettingPulseRouting" Style="{StaticResource SettingRow}" Cursor="Hand"
+                                                MouseLeftButtonDown="OnSettingPulseRoutingToggled" ToolTip="{DynamicResource Loc_PulseAutoRoutingHint}">
+                                            <DockPanel>
+                                                <Border x:Name="BadgeSettingPulseRouting" DockPanel.Dock="Right" CornerRadius="12" Width="44" Height="24"
+                                                        Background="{DynamicResource ControlBackground}" BorderBrush="{DynamicResource ControlBorder}"
+                                                        BorderThickness="1.5" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="DotSettingPulseRouting" Width="16" Height="16" HorizontalAlignment="Left" Margin="3,0,0,0"
+                                                             Fill="{DynamicResource TextMuted}"/>
+                                                </Border>
+                                                <Path DockPanel.Dock="Left" Data="M 3,7 L 10,7 L 14,17 L 21,17 M 17,13 L 21,17 L 17,21 M 3,17 L 8,17"
+                                                      Style="{StaticResource IconPath}" Width="17" Height="16" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{DynamicResource Loc_PulseAutoRouting}" Style="{StaticResource RowLabel}"/>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <Border x:Name="RowPulseRouteStatus" Style="{StaticResource SettingRow}" ToolTip="{DynamicResource Loc_PulseAutoRoutingHint}">
+                                            <StackPanel>
+                                                <TextBlock Text="{DynamicResource Loc_PulseRouteStatus}" Style="{StaticResource RowLabel}"/>
+                                                <TextBlock x:Name="TxtPulseRouteStatus" FontSize="11" Foreground="{DynamicResource TextSecondary}"
+                                                           Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource SectionCard}">
+                                    <StackPanel>
                                         <TextBlock Text="{DynamicResource Loc_SectionSystemPreferences}" Style="{StaticResource SectionTitle}"/>
 
                                         <Border x:Name="TileSettingNotifications" Style="{StaticResource SettingRow}" Cursor="Hand"

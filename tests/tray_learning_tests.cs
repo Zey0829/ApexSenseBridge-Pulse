@@ -71,6 +71,7 @@ internal static class TrayLearningTests
             TestGameExecutableSettings();
             TestApex6Rate2kHzSetting();
             TestApex6Rate2kHzLocalization();
+            TestPulseSettingsUiAndLocalization();
             TestSessionStatusDiscovery();
             TestRecoveryPolicy();
             TestHidHideBusyDetection();
@@ -1261,6 +1262,61 @@ internal static class TrayLearningTests
         var window = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "GameListWindow.xaml"), Encoding.UTF8);
         Assert(window.Contains("{DynamicResource Loc_Apex6Rate2kHz}") && window.Contains("{DynamicResource Loc_Apex6Rate2kHzHint}"),
             "The settings window does not use the 2 kHz texts.");
+    }
+
+    private static void TestPulseSettingsUiAndLocalization()
+    {
+        var defaults = new TraySettings();
+        Assert(defaults.PulseAutoRouting, "PulseAutoRouting defaults to true.");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var legacy = serializer.Deserialize<TraySettings>("{}");
+        Assert(legacy.PulseAutoRouting, "Legacy settings without PulseAutoRouting default to true.");
+        var off = serializer.Deserialize<TraySettings>("{\"PulseAutoRouting\":false}");
+        Assert(!off.PulseAutoRouting, "PulseAutoRouting false survives deserialization.");
+
+        var settings = new TraySettings();
+        settings.ExcludedGames = new List<string> { "UserGame", "AutoGame" };
+        settings.SetPulseAutoRouting(false, new List<string> { "AutoGame" });
+        Assert(!settings.PulseAutoRouting, "Turning automatic routing off clears the flag.");
+        Assert(settings.ExcludedGames.Contains("UserGame") && !settings.ExcludedGames.Contains("AutoGame"),
+            "Turning automatic routing off removes only managed exclusions.");
+        settings.SetPulseAutoRouting(true, new List<string> { "AutoGame" });
+        Assert(settings.PulseAutoRouting && settings.ExcludedGames.Contains("AutoGame") && settings.ExcludedGames.Contains("UserGame"),
+            "Turning automatic routing back on restores managed exclusions and keeps user ones.");
+
+        var root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."));
+        var directory = Path.Combine(root, "ApexSenseBridgeTray", "Resources", "Languages");
+        var requiredKeys = new[]
+        {
+            "Loc_SectionPulse", "Loc_PulseAudioAssist", "Loc_PulseAudioAssistHint",
+            "Loc_PulseAutoRouting", "Loc_PulseAutoRoutingHint", "Loc_PulseRouteStatus",
+            "Loc_PulseRouteStatusOn", "Loc_PulseRouteStatusOnPending", "Loc_PulseRouteStatusOff"
+        };
+        var english = serializer.Deserialize<Dictionary<string, object>>(
+            File.ReadAllText(Path.Combine(directory, "en.json"), Encoding.UTF8));
+        foreach (var language in new[] { "en", "es", "fr", "ja", "ko", "pt", "ru", "vi", "zh" })
+        {
+            var entries = serializer.Deserialize<Dictionary<string, object>>(
+                File.ReadAllText(Path.Combine(directory, language + ".json"), Encoding.UTF8));
+            foreach (var key in requiredKeys)
+            {
+                object value;
+                Assert(entries.TryGetValue(key, out value) && !string.IsNullOrWhiteSpace(value as string),
+                    language + " is missing " + key + ".");
+            }
+            if (language != "en")
+            {
+                Assert((string)entries["Loc_PulseAudioAssist"] != (string)english["Loc_PulseAudioAssist"],
+                    language + " reuses the English Audio Assist title.");
+                Assert((string)entries["Loc_PulseAutoRouting"] != (string)english["Loc_PulseAutoRouting"],
+                    language + " reuses the English automatic routing title.");
+            }
+        }
+        var window = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "GameListWindow.xaml"), Encoding.UTF8);
+        Assert(window.Contains("TileSettingAudioAssist") && window.Contains("TileSettingPulseRouting") &&
+               window.Contains("TxtPulseRouteStatus") && window.Contains("{DynamicResource Loc_PulseAudioAssist}") &&
+               window.Contains("{DynamicResource Loc_PulseAutoRouting}"),
+            "The settings window does not expose the Pulse switches.");
     }
 
     private static void TestReportRelayClient()
