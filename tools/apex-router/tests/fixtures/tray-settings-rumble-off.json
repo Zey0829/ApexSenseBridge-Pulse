@@ -1,0 +1,8 @@
+{
+  "AudioAssist": false,
+  "EnableRumble": true,
+  "ControllerCalibrations": {
+    "apex5": { "EnableRumble": false, "SyncLightbar": false },
+    "apex6": { "EnableRumble": true }
+  }
+}

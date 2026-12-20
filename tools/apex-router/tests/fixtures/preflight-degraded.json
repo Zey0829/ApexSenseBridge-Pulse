@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-20T00:00:00.0000000+08:00",
+  "mode": "mock",
+  "admin": { "is_admin": false },
+  "asb": {
+    "processes": [],
+    "bridge_active": false,
+    "tray_running": false,
+    "engine_running": false,
+    "control_running": false,
+    "viiper_running": false,
+    "updater_running": false,
+    "other_running": false,
+    "any_related": false
+  },
+  "virtual_devices": {
+    "dualsense_054c_0ce6": { "present": false, "count": 0, "devices": [] },
+    "apex6_37d7_2502": { "present": false, "count": 0, "devices": [] }
+  },
+  "physical_apex5": { "present": false, "visible": false, "count": 0, "devices": [] },
+  "official": {
+    "service": {
+      "name": "Flydigi Space Station Service",
+      "found": false,
+      "state": null,
+      "start_mode": null,
+      "pid": null,
+      "error": "Service query failed (mock)"
+    },
+    "service_process_running": false,
+    "ui_process_running": false,
+    "processes": [],
+    "ui_processes": []
+  },
+  "hidhide": {
+    "available": false,
+    "cli_path": "C:\\missing\\HidHideCLI.exe",
+    "cloak_state_raw": null,
+    "cloak_on": null,
+    "inv_state_raw": null,
+    "inverse_on": null,
+    "hidden_devices": [],
+    "hidden_apex5_entries": [],
+    "apps": [],
+    "errors": [
+      "HidHideCLI not found: C:\\missing\\HidHideCLI.exe"
+    ]
+  },
+  "fx": {
+    "processes": [],
+    "count": 0,
+    "port_3241_listening": false,
+    "listeners": [],
+    "xhaptics_processes": [],
+    "xhaptics_running": false
+  },
+  "game": {
+    "checked": false,
+    "query": null,
+    "exe": null,
+    "running": false,
+    "explicit_running": false,
+    "configured_running": false,
+    "processes": [],
+    "configured_matches": [],
+    "matched_route": null
+  },
+  "errors": [
+    "Process enumeration failed (mock)",
+    "PnP device enumeration failed (mock)"
+  ],
+  "warnings": []
+}

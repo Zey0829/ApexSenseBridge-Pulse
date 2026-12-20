@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "description": "Automatic routing rules for ApexSenseBridge Pulse. Racing games that Flydigi Space Station supports stay on the official path; other DualSense games stay on the community path; passthrough entries never create a virtual controller. Explicit entries override the keyword heuristic.",
+  "audio_assist": true,
+  "auto_detect_games": true,
+  "racing_name_keywords": [
+    "forza",
+    "f1",
+    "wrc",
+    "dirt rally",
+    "need for speed",
+    "nfs",
+    "assetto corsa",
+    "motorsport",
+    "rally",
+    "racing",
+    "race driver",
+    "the crew",
+    "project cars",
+    "automobilista",
+    "iracing",
+    "beamng",
+    "trackmania",
+    "nascar",
+    "indycar",
+    "le mans",
+    "gran turismo",
+    "kart",
+    "grid",
+    "burnout",
+    "test drive"
+  ],
+  "forced_official_executables": [
+    "ForzaHorizon6.exe",
+    "F1_24.exe"
+  ],
+  "forced_passthrough_executables": [
+    "xcx.exe",
+    "fefw.exe",
+    "r5apex.exe",
+    "r5apex_dx12.exe"
+  ],
+  "force_community_executables": [
+    "Wuthering Waves.exe",
+    "Client-Win64-Shipping.exe",
+    "SB-Win64-Shipping.exe",
+    "tlou-ii.exe",
+    "ds.exe",
+    "HTGame.exe"
+  ],
+  "notes": [
+    "The official trigger table at C:\\Program Files\\Flydigi Space Station\\Configs\\Controller\\Trigger\\adapterTriggerGames.json is read at runtime; no file owned by Flydigi is modified.",
+    "Official-route and passthrough executables are added to ASB Tray ExcludedGames before Tray starts. Tray reads settings only at startup.",
+    "Community games are detected by ASB Tray itself (AutoDetectGames=true), with AudioAssist=true so the engine receives --audio-assist.",
+    "Edit force_community_executables or forced_official_executables if a particular game should override the default."
+  ]
+}
