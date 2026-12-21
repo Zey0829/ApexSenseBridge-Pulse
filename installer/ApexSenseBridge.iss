@@ -1,9 +1,9 @@
-﻿; ApexSenseBridge Pulse - one-click installer (Inno Setup 6)
+; ApexSenseBridge Pulse - one-click installer (Inno Setup 6)
 ; Build with scripts\build-pulse-installer.ps1.
 
 #define AppName "ApexSenseBridge Pulse"
-#define AppVersion "1.2.0"
-#define AppReleaseLabel "1.2.0-pulse"
+#define AppVersion "1.2.1"
+#define AppReleaseLabel "1.2.1-pulse"
 #define AppPublisher "ApexSenseBridge contributors"
 #define AppId "{{B7F1D4E2-3C8A-4A64-9F6E-2A5C4E6D8F01}"
 #ifndef StageDir

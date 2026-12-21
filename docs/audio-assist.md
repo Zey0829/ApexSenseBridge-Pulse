@@ -1,7 +1,7 @@
 # Audio Assist
 
 Audio Assist makes the APEX 5 grip rumble and triggers react to the game's **sound** when the
-game itself sends no haptics. It is part of ApexSenseBridge Pulse (release label `1.2.0-pulse`) and is off by
+game itself sends no haptics. It is part of ApexSenseBridge Pulse (release label `1.2.1-pulse`) and is off by
 default.
 
 ## What it does

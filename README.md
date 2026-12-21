@@ -6,7 +6,7 @@
 
 ### ApexSenseBridge Pulse：八爪鱼5 的系统声音补震动，游戏不发震动时，按前台游戏的声音驱动握把震动与扳机，同时保留自适应扳机、宏、背键和配置切换。
 
-[![version](https://img.shields.io/badge/version-1.2.0--pulse-111111)](CHANGELOG.md#120-pulse)
+[![version](https://img.shields.io/badge/version-1.2.1--pulse-111111)](CHANGELOG.md#121-pulse)
 [![backend](https://img.shields.io/badge/backend-VIIPER%20%2B%20HidHide-2f81f7)](docs/audio-assist.md)
 [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-111111)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-3c873a)](README.md#构建)
@@ -47,7 +47,7 @@ Audio Assist 是本分支独有的补位，不是 6 Pro 的原生触觉；八爪
 
 ## 怎么用（安装版，推荐）
 
-1. 到 [Releases](https://github.com/Zey0829/ApexSenseBridge-Pulse/releases) 下载 `ApexSenseBridge-Pulse-Setup-1.2.0-pulse.exe`，双击，一路下一步。安装器会装程序、usbip-win2 0.9.8.0、HidHide 1.5.230 驱动、桌面快捷方式、开始菜单、开机后台待命，并按需把 `Flydigi Space Station Service` 设为开机启动（官方赛车路线用）。
+1. 到 [Releases](https://github.com/Zey0829/ApexSenseBridge-Pulse/releases) 下载 `ApexSenseBridge-Pulse-Setup-1.2.1-pulse.exe`，双击，一路下一步。安装器会装程序、usbip-win2 0.9.8.0、HidHide 1.5.230 驱动、桌面快捷方式、开始菜单、开机后台待命，并按需把 `Flydigi Space Station Service` 设为开机启动（官方赛车路线用）。
 2. 如果这次新装了驱动，重启 Windows。
 3. 之后不用再打开任何窗口：开机后 Pulse 在后台待命，启动游戏即可。要调开关时双击桌面图标，顶部切到 `设置`，左侧 `Pulse` 卡片里有 `系统声音补震动（Audio Assist）`、`自动选路` 两个开关和当前路线状态；Audio Assist 在下次启动桥接会话生效，自动选路改动会立即更新排除清单并在下次启动时按官方表重算。
 
@@ -101,7 +101,7 @@ pwsh -NoProfile -File tools\pulse-launcher\build-launcher.ps1
 ctest --test-dir build-win -C Release --output-on-failure
 ```
 
-C++ 与契约测试全部离线，不连手柄、不连网络。Tray 的断言测试在 `tests\ApexSenseBridgeTray.LearningTests.csproj`。本次发布前跑过：C++ 测试全过（含新增的 `audio_assist` 与 `bridge_options`），Tray 断言全过，版本契约脚本 `scripts\verify-version-consistency.ps1` 对 `1.2.0-pulse` 通过。用例数会随开发变化，以命令输出为准。
+C++ 与契约测试全部离线，不连手柄、不连网络。Tray 的断言测试在 `tests\ApexSenseBridgeTray.LearningTests.csproj`。本次发布前跑过：C++ 测试全过（含新增的 `audio_assist` 与 `bridge_options`），Tray 断言全过，版本契约脚本 `scripts\verify-version-consistency.ps1` 对 `1.2.1-pulse` 通过。用例数会随开发变化，以命令输出为准。
 
 ## 已知边界
 

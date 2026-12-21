@@ -5,7 +5,7 @@
 #define ASB_VERSION_MAJOR 1
 #define ASB_VERSION_MINOR 1
 #define ASB_VERSION_PATCH 0
-#define ASB_VERSION_STRING "1.2.0"
+#define ASB_VERSION_STRING "1.2.1"
 #endif
 
 #ifndef ASB_RELEASE_LABEL

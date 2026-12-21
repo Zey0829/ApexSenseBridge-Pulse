@@ -15,16 +15,16 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyDescription("One-click launcher and automatic route setup for ApexSenseBridge Pulse")]
 [assembly: System.Reflection.AssemblyProduct("ApexSenseBridge Pulse")]
 [assembly: System.Reflection.AssemblyCompany("ApexSenseBridge contributors")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0-pulse")]
+[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.1-pulse")]
 
 namespace ApexSenseBridgePulse
 {
     internal static class Program
     {
         private const string ProductName = "ApexSenseBridge Pulse";
-        private const string ReleaseLabel = "1.2.0-pulse";
+        private const string ReleaseLabel = "1.2.1-pulse";
         private const string OfficialServiceName = "Flydigi Space Station Service";
         private const string ScheduledTaskName = "ApexSenseBridgePulse-OfficialService";
         private const string UsbipVersion = "0.9.8.0";

@@ -1,4 +1,4 @@
-ApexSenseBridge Pulse 1.2.0-pulse portable package
+ApexSenseBridge Pulse 1.2.1-pulse portable package
 ==================================================
 
 The application files are portable: extract the whole folder anywhere and run
@@ -48,7 +48,7 @@ Keep every EXE and DLL, plus the Resources, Data, Drivers, and Licenses folders
 together. libVIIPER.dll is the default backend; viiper.exe is its automatic
 compatibility fallback.
 The portable build is intended for the standalone tray application. Use
-ApexSenseBridge-Pulse-Setup-1.2.0-pulse.exe when you want automatic Playnite
+ApexSenseBridge-Pulse-Setup-1.2.1-pulse.exe when you want automatic Playnite
 integration, Start-menu shortcuts, startup registration, the official service
 boot task, or normal Windows uninstallation.
 
