@@ -1,2 +1,2 @@
 @echo off
-start "ApexSenseBridge" "%~dp0ApexSenseBridgeTray.exe"
+start "ApexSenseBridge Pulse" "%~dp0ApexSenseBridgePulse.exe" %*

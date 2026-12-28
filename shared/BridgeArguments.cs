@@ -19,7 +19,14 @@ namespace ApexSenseBridge.Common
             bool zoneEmulation = true,
             int lightbarBrightnessPercent = 100,
             bool apex6Rate2k = true,
-            bool audioAssist = false)
+            bool audioAssist = false,
+            bool speakerAudioRouting = false,
+            string speakerAudioOutputDeviceId = null,
+            int speakerAudioGainPercent = 100,
+            bool microphoneAudioRouting = false,
+            string microphoneAudioDeviceId = null,
+            string stickTouchpadMode = null,
+            string stickTouchpadButton = null)
         {
             var arguments = new List<string>
             {
@@ -70,6 +77,42 @@ namespace ApexSenseBridge.Common
                 arguments.Add("--no-zone-emulation");
             }
 
+            if (!string.IsNullOrEmpty(stickTouchpadMode) && stickTouchpadMode != "off")
+            {
+                arguments.Add("--touchpad-stick-mode");
+                arguments.Add(stickTouchpadMode);
+                if (!string.IsNullOrEmpty(stickTouchpadButton))
+                {
+                    arguments.Add("--touchpad-stick-buttons");
+                    arguments.Add(stickTouchpadButton);
+                }
+            }
+
+            if (speakerAudioRouting)
+            {
+                arguments.Add("--audio-routing");
+                var audioOutputDeviceId = NormalizeAudioEndpointId(speakerAudioOutputDeviceId);
+                if (audioOutputDeviceId.Length > 0)
+                {
+                    arguments.Add("--audio-output");
+                    arguments.Add(audioOutputDeviceId);
+                }
+                arguments.Add("--audio-gain");
+                arguments.Add(Math.Max(0, Math.Min(200, speakerAudioGainPercent))
+                    .ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (microphoneAudioRouting)
+            {
+                arguments.Add("--microphone-routing");
+                var microphoneDeviceId = NormalizeAudioEndpointId(microphoneAudioDeviceId);
+                if (microphoneDeviceId.Length > 0)
+                {
+                    arguments.Add("--microphone-device");
+                    arguments.Add(microphoneDeviceId);
+                }
+            }
+
             if (apexProfileSlot >= 1 && apexProfileSlot <= 4)
             {
                 arguments.Add("--apex-profile");
@@ -79,6 +122,48 @@ namespace ApexSenseBridge.Common
             return string.Join(" ", arguments.ToArray());
         }
 
+        internal static string BuildTelemetry(
+            int udpPort,
+            int redlinePercent,
+            int redlineReleasePercent,
+            bool grip = true,
+            int topGear = 0)
+        {
+            int port = udpPort >= 1 && udpPort <= 65535 ? udpPort : 5301;
+            int redline = Math.Max(0, Math.Min(100, redlinePercent));
+            int release = Math.Max(0, Math.Min(100, redlineReleasePercent));
+            if (release > redline) release = redline;
+            int top = Math.Max(0, Math.Min(12, topGear));
+            var arguments = new List<string>
+            {
+                "forza-telemetry",
+                "--port",
+                port.ToString(CultureInfo.InvariantCulture),
+                "--redline-percent",
+                redline.ToString(CultureInfo.InvariantCulture),
+                "--redline-release-percent",
+                release.ToString(CultureInfo.InvariantCulture),
+                "--grip",
+                grip ? "on" : "off"
+            };
+            if (top > 0)
+            {
+                arguments.Add("--top-gear");
+                arguments.Add(top.ToString(CultureInfo.InvariantCulture));
+            }
+            return string.Join(" ", arguments.ToArray());
+        }
+
+        private static string NormalizeAudioEndpointId(string value)
+        {
+            var id = (value ?? string.Empty).Trim();
+            if (id.Length == 0 || id.Length > 256) return string.Empty;
+            foreach (var character in id)
+            {
+                if (char.IsWhiteSpace(character) || character == '"') return string.Empty;
+            }
+            return id;
+        }
         private static string NormalizeTouchpadProfile(string profile)
         {
             switch ((profile ?? string.Empty).Trim().ToLowerInvariant())

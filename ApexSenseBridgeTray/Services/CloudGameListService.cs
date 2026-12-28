@@ -83,8 +83,8 @@ namespace ApexSenseBridgeTray.Services
         {
             var endpoints = new[]
             {
-                "https://raw.githubusercontent.com/ReynArts/ApexSenseBridge/stable/data/supported_games.json",
-                "https://cdn.jsdelivr.net/gh/ReynArts/ApexSenseBridge@stable/data/supported_games.json"
+                "https://raw.githubusercontent.com/Zey0829/ApexSenseBridge-Pulse/main/data/supported_games.json",
+                "https://cdn.jsdelivr.net/gh/Zey0829/ApexSenseBridge-Pulse@main/data/supported_games.json"
             };
 
             foreach (var url in endpoints)

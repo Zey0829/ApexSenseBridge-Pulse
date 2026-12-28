@@ -57,13 +57,13 @@ namespace ApexSenseBridge.Security
         };
 
         internal static Func<string, bool> SignatureTrustCheck =
-            ReleaseSecurity.HasTrustedAuthenticodeSignature;
+            ReleaseSecurity.HasAcceptedSignature;
 
         internal static Func<string, string> SignerSubjectReader =
             ReleaseSecurity.ReadSignerSubject;
 
         internal static Func<string, bool> InstalledTrustCheck =
-            ReleaseSecurity.HasTrustedAuthenticodeSignature;
+            ReleaseSecurity.HasPublisherSignature;
 
         internal static Func<string, Version> InstalledVersionReader =
             ReadInstalledVersion;
@@ -510,7 +510,7 @@ namespace ApexSenseBridge.Security
             Version parsedVersion;
             if (!root.TryGetValue("driversChanged", out driversChanged) ||
                 !(driversChanged is bool) ||
-                !Version.TryParse(version ?? string.Empty, out parsedVersion) ||
+                !Version.TryParse(NormalizePackageVersion(version), out parsedVersion) ||
                 parsedVersion.Build < 0)
             {
                 return false;
@@ -843,6 +843,20 @@ namespace ApexSenseBridge.Security
             return true;
         }
 
+        private static string NormalizePackageVersion(string value)
+        {
+            string text = (value ?? string.Empty).Trim();
+            if (text.StartsWith("v", StringComparison.OrdinalIgnoreCase))
+            {
+                text = text.Substring(1);
+            }
+            if (text.EndsWith("-pulse", StringComparison.OrdinalIgnoreCase))
+            {
+                text = text.Substring(0, text.Length - "-pulse".Length);
+            }
+            return text;
+        }
+
         private static bool IsNotOlderThanInstalled(string packageVersion,
             string installedEnginePath, out string error)
         {
@@ -857,7 +871,7 @@ namespace ApexSenseBridge.Security
             }
 
             Version package;
-            if (installed == null || !Version.TryParse(packageVersion, out package))
+            if (installed == null || !Version.TryParse(NormalizePackageVersion(packageVersion), out package))
             {
                 error = "The installed version could not be determined.";
                 return false;

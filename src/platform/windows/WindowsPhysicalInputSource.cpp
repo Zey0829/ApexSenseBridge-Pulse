@@ -16,6 +16,7 @@
 #include "flydigi/Apex5Protocol.h"
 #include "flydigi/Apex6Imu.h"
 #include "flydigi/Apex6Protocol.h"
+#include "dualsense/TouchpadStickMapper.h"
 #include "platform/Apex6InputFusion.h"
 #include "platform/HidTransport.h"
 #include "platform/XInputGamepad.h"
@@ -528,6 +529,7 @@ private:
 class Apex6MotionStream {
 public:
     static constexpr auto kFreshness = std::chrono::milliseconds(250);
+    static constexpr auto kStall = std::chrono::seconds(3);
 
     static std::unique_ptr<Apex6MotionStream> open(
         const HidDeviceInfo& vendorInterface) {
@@ -595,10 +597,16 @@ public:
             }
             ++reports_;
             flydigi::apex6::RawMotion raw{};
+            flydigi::apex6::OperatorTriggers operatorTriggers{};
             switch (flydigi::apex6::parseOperatorReport(
-                std::span<const std::uint8_t>(report_.data(), bytesRead), raw)) {
+                std::span<const std::uint8_t>(report_.data(), bytesRead), raw,
+                operatorTriggers)) {
             case flydigi::apex6::OperatorParse::Motion:
-                latest_ = flydigi::apex6::convertMotion(raw);
+                latest_ = flydigi::apex6::convertMotion(raw, calibration_);
+                latestTriggers_ = Apex6VendorTriggers{
+                    operatorTriggers.left, operatorTriggers.right, now};
+                latestExtraButtons_ = operatorTriggers.extraButtons;
+                latestSystemButtons_ = operatorTriggers.systemButtons;
                 lastAt_ = now;
                 ++states_;
                 break;
@@ -616,6 +624,25 @@ public:
         if (!lastAt_) return std::nullopt;
         if (now - *lastAt_ > kFreshness) return flydigi::apex6::MotionSample{};
         return latest_;
+    }
+
+    [[nodiscard]] std::optional<Apex6VendorTriggers> triggers() const noexcept {
+        return latestTriggers_;
+    }
+
+    [[nodiscard]] std::uint16_t touchpadStickButtonMask(
+        std::chrono::steady_clock::time_point now) const noexcept {
+        if (!lastAt_ || now - *lastAt_ > kFreshness) return 0;
+        return dualsense::touchpadStickButtonsFromRaw(
+            latestExtraButtons_, latestSystemButtons_);
+    }
+
+    void setCalibration(const flydigi::apex6::MotionCalibration& calibration) noexcept {
+        calibration_ = calibration;
+    }
+
+    [[nodiscard]] bool stalled(std::chrono::steady_clock::time_point now) const noexcept {
+        return lastAt_ && now - *lastAt_ >= kStall;
     }
 
     void addStats(PhysicalInputSourceStats& stats) const noexcept {
@@ -638,7 +665,11 @@ private:
     std::vector<std::uint8_t>& report_;
     bool readPending_ = false;
     bool unavailable_ = false;
+    flydigi::apex6::MotionCalibration calibration_{flydigi::apex6::kDefaultMotionCalibration};
     flydigi::apex6::MotionSample latest_{};
+    std::optional<Apex6VendorTriggers> latestTriggers_;
+    std::uint8_t latestExtraButtons_ = 0;
+    std::uint8_t latestSystemButtons_ = 0;
     std::optional<std::chrono::steady_clock::time_point> lastAt_;
     std::uint64_t reports_ = 0;
     std::uint64_t states_ = 0;
@@ -654,7 +685,9 @@ public:
         std::unique_ptr<Apex6MotionStream> motionStream = {})
         : mappedGamepad_(std::move(mappedGamepad)),
           xinputGamepad_(std::move(xinputGamepad)),
-          motionStream_(std::move(motionStream)) {}
+          motionStream_(std::move(motionStream)) {
+        fusion_.setXInputAvailable(xinputGamepad_ != nullptr);
+    }
 
     PhysicalInputStatus waitForState(
         dualsense::DualSenseInputState& state,
@@ -713,13 +746,18 @@ public:
 
             dualsense::DualSenseInputState xinputState{};
             std::string xinputError;
-            if (!xinputGamepad_->poll(xinputState, xinputError)) {
+            if (xinputGamepad_ && !xinputGamepad_->poll(xinputState, xinputError)) {
                 error = "The Apex 6 independent XInput trigger source failed (" +
                         xinputError + ").";
                 return PhysicalInputStatus::Disconnected;
             }
 
             const auto observedAt = std::chrono::steady_clock::now();
+            if (motionStream_ && motionStream_->stalled(observedAt)) {
+                error = "The Apex 6 receiver is present but its previously active operator "
+                        "stream stopped.";
+                return PhysicalInputStatus::Disconnected;
+            }
             const auto fused = fusion_.observe(
                 mappedStatus == PhysicalInputStatus::State
                     ? std::optional<dualsense::DualSenseInputState>(mappedState)
@@ -727,6 +765,8 @@ public:
                 xinputState,
                 motionStream_ ? motionStream_->sample(observedAt)
                               : std::optional<flydigi::apex6::MotionSample>{},
+                motionStream_ ? motionStream_->triggers()
+                              : std::optional<Apex6VendorTriggers>{},
                 observedAt);
             if (fused) {
                 state = *fused;
@@ -743,6 +783,10 @@ public:
     }
 
     std::string_view backendName() const noexcept override {
+        if (!xinputGamepad_) {
+            return motionStream_ ? "apex6-hid+vendor-triggers+vendor-imu"
+                                 : "apex6-hid";
+        }
         return motionStream_ ? "apex6-hid+xinput-triggers+vendor-imu"
                              : "apex6-hid+xinput-triggers";
     }
@@ -752,12 +796,26 @@ public:
         const auto mappedStats = mappedGamepad_->stats();
         result.parseFailures = mappedStats.parseFailures;
         result.mappedReports = mappedStats.reports;
+        result.triggerSources = fusion_.triggerStats();
+        result.triggerSourceSwitches = fusion_.triggerStats().fallbackSwitches;
         if (motionStream_) motionStream_->addStats(result);
         return result;
     }
     void setBatteryState(std::uint8_t batteryPercent,
                          std::uint8_t chargeState) noexcept override {
         mappedGamepad_->setBatteryState(batteryPercent, chargeState);
+    }
+    void setApex6Identity(std::uint8_t deviceType,
+                          std::uint16_t firmwareMain) noexcept override {
+        if (motionStream_) {
+            motionStream_->setCalibration(
+                flydigi::apex6::calibrationFor(deviceType, firmwareMain));
+        }
+    }
+    [[nodiscard]] std::uint16_t touchpadStickButtonMask() const noexcept override {
+        return motionStream_
+            ? motionStream_->touchpadStickButtonMask(std::chrono::steady_clock::now())
+            : std::uint16_t{0};
     }
 
 private:
@@ -856,8 +914,9 @@ public:
             }
             ++stats_.reports;
 
+            const std::span<const std::uint8_t> received(report_.data(), bytesRead);
             const auto decoded = flydigi::decodeApex4InputReport(
-                std::span<const std::uint8_t>(report_.data(), bytesRead),
+                received,
                 currentBatteryPercent_.load(std::memory_order_relaxed),
                 currentChargeState_.load(std::memory_order_relaxed));
             if (!decoded) {
@@ -866,6 +925,8 @@ public:
                 continue;
             }
             state = *decoded;
+            rear::applyRearButtons(
+                flydigi::decodeApex4RearButtons(received), rearBindings_, state);
             return PhysicalInputStatus::State;
         }
     }
@@ -878,6 +939,10 @@ public:
     void setBatteryState(std::uint8_t batteryPercent, std::uint8_t chargeState) noexcept override {
         currentBatteryPercent_.store(batteryPercent, std::memory_order_relaxed);
         currentChargeState_.store(chargeState, std::memory_order_relaxed);
+    }
+    bool setRearButtonBindings(const rear::RearButtonBindings& bindings) noexcept override {
+        rearBindings_ = bindings;
+        return true;
     }
 
 private:
@@ -914,6 +979,7 @@ private:
     PhysicalInputSourceStats stats_{};
     std::atomic<std::uint8_t> currentBatteryPercent_{100};
     std::atomic<std::uint8_t> currentChargeState_{0};
+    rear::RearButtonBindings rearBindings_{};
 };
 
 class Apex5DualHidPhysicalInputSource final : public PhysicalInputSource {
@@ -1363,12 +1429,11 @@ std::unique_ptr<PhysicalInputSource> openPhysicalInputSource(
                     apexVendorInterface.vendorId,
                     apexVendorInterface.productId,
                     std::nullopt, xinputError);
-                if (!xinputGamepad) {
-                    error = "Apex 6 independent trigger input unavailable (" +
-                            xinputError + ").";
-                    return {};
-                }
                 error.clear();
+                if (!xinputGamepad) {
+                    error = "Apex 6 XInput triggers unavailable (" + xinputError +
+                            "); LT/RT come from the mapped HID and vendor streams.";
+                }
                 return std::make_unique<Apex6HybridPhysicalInputSource>(
                     std::move(mappedGamepad), std::move(xinputGamepad),
                     Apex6MotionStream::open(apexVendorInterface));

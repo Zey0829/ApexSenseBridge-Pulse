@@ -182,8 +182,9 @@ namespace ApexSenseBridge
         private int initializationTimeoutSeconds = 20;
         private string xinputIndex = string.Empty;
         private bool autoCheckUpdates = true;
-        private bool sendVersionStats = true;
+        private bool sendVersionStats = false;
         private string installId = string.Empty;
+        private string statisticsOptOutApplied = string.Empty;
         private bool enableAutomaticProfiles = true;
         private DateTime? lastUpdateCheckUtc;
         private List<GameBridgeProfile> profiles = new List<GameBridgeProfile>();
@@ -212,6 +213,7 @@ namespace ApexSenseBridge
             }
         }
         public string InstallId { get => installId; set => SetValue(ref installId, value); }
+        public string StatisticsOptOutApplied { get => statisticsOptOutApplied; set => SetValue(ref statisticsOptOutApplied, value); }
         public bool EnableAutomaticProfiles { get => enableAutomaticProfiles; set => SetValue(ref enableAutomaticProfiles, value); }
         public DateTime? LastUpdateCheckUtc { get => lastUpdateCheckUtc; set => SetValue(ref lastUpdateCheckUtc, value); }
         public List<GameBridgeProfile> Profiles
@@ -485,6 +487,9 @@ namespace ApexSenseBridge
             this.plugin = plugin;
             Settings = plugin.LoadPluginSettings<ApexSenseBridgeSettings>() ??
                        new ApexSenseBridgeSettings();
+            // Pulse no longer sends version statistics; clear the legacy opt-in.
+            Settings.SendVersionStats = false;
+            Settings.InstallId = string.Empty;
             Settings.MigrateLegacyProfiles();
 
             CheckForUpdatesCommand = new RelayCommand(async () => await CheckForUpdatesAsync());
@@ -522,14 +527,13 @@ namespace ApexSenseBridge
 
         internal string StatsInstallId()
         {
-            if (!Settings.SendVersionStats) return null;
-            Guid parsed;
-            if (string.IsNullOrEmpty(Settings.InstallId) || !Guid.TryParseExact(Settings.InstallId, "N", out parsed))
+            if (Settings.SendVersionStats || !string.IsNullOrEmpty(Settings.InstallId))
             {
-                Settings.InstallId = Guid.NewGuid().ToString("N");
+                Settings.SendVersionStats = false;
+                Settings.InstallId = string.Empty;
                 SaveNow();
             }
-            return Settings.InstallId;
+            return null;
         }
 
         public async Task CheckForUpdatesAsync()

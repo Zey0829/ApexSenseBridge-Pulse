@@ -8,7 +8,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>ApexSenseBridgeTray</RootNamespace>
     <AssemblyName>ApexSenseBridgeTray</AssemblyName>
-    <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
     <WarningLevel>4</WarningLevel>
@@ -81,6 +81,10 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="ExtendedVibrationWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="LearnedExecutablesWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -89,6 +93,7 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Compile Include="Common\SessionErrorMessage.cs" />
     <Compile Include="App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -109,6 +114,10 @@
       <DependentUpon>ReportChooserWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="ExtendedVibrationWindow.xaml.cs">
+      <DependentUpon>ExtendedVibrationWindow.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="LearnedExecutablesWindow.xaml.cs">
       <DependentUpon>LearnedExecutablesWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -118,10 +127,13 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="Models\LearnedExecutableBinding.cs" />
+    <Compile Include="Models\AudioDeviceOption.cs" />
     <Compile Include="Models\SupportedGame.cs" />
     <Compile Include="Models\TraySettings.cs" />
+    <Compile Include="Models\PulseTelemetryRoute.cs" />
     <Compile Include="Services\CloudGameListService.cs" />
     <Compile Include="Services\ControllerDetectionService.cs" />
+    <Compile Include="Services\AudioDeviceService.cs" />
     <Compile Include="Services\ControllerSelection.cs" />
     <Compile Include="Services\ControllerTestService.cs" />
     <Compile Include="Services\DiagnosticReportService.cs" />
@@ -134,6 +146,10 @@
     <Compile Include="Services\ReportRelayClient.cs" />
     <Compile Include="Services\ProcessMonitorService.cs" />
     <Compile Include="Services\EngineSessionManager.cs" />
+    <Compile Include="Services\WidgetControlServer.cs" />
+    <Compile Include="Services\WidgetControlService.cs" />
+    <Compile Include="Services\TrayWidgetTuningStore.cs" />
+    <Compile Include="Services\WidgetPackageLocator.cs" />
     <Compile Include="Services\SessionRecoveryState.cs" />
     <Compile Include="Services\SpaceStationCoordinator.cs" />
     <Compile Include="Services\StartRetryPolicy.cs" />
@@ -157,6 +173,12 @@
     <Compile Include="..\shared\ProcessLiveness.cs">
       <Link>Common\ProcessLiveness.cs</Link>
     </Compile>
+    <Compile Include="..\shared\SessionTuning.cs">
+      <Link>Common\SessionTuning.cs</Link>
+    </Compile>
+    <Compile Include="..\shared\InstallerChoices.cs">
+      <Link>Common\InstallerChoices.cs</Link>
+    </Compile>
     <Compile Include="Common\NativeMethods.cs" />
     <Compile Include="Common\AppLog.cs" />
     <Compile Include="Common\StartupDiagnostics.cs" />
@@ -170,6 +192,8 @@
     <Compile Include="Common\HidHideBusyMessage.cs" />
     <Compile Include="Common\VirtualKeyboardService.cs" />
     <Compile Include="Common\CoverCacheService.cs" />
+    <Compile Include="Common\BoundedLruCache.cs" />
+    <Compile Include="Common\CoverDecodeSize.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
     </Compile>

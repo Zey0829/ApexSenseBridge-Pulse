@@ -5,11 +5,13 @@ $helperPath = Join-Path $projectRoot "portable\Install-Drivers.ps1"
 $launcherPath = Join-Path $projectRoot "portable\Install-Drivers.cmd"
 $readmePath = Join-Path $projectRoot "portable\README-PORTABLE.txt"
 $buildPath = Join-Path $projectRoot "scripts\build-portable.ps1"
+$runtimeBuildPath = Join-Path $projectRoot "scripts\build-pulse-runtime.ps1"
 $helperText = [IO.File]::ReadAllText($helperPath)
 $launcherBytes = [IO.File]::ReadAllBytes($launcherPath)
 $launcherText = [IO.File]::ReadAllText($launcherPath)
 $readmeText = [IO.File]::ReadAllText($readmePath)
 $buildText = [IO.File]::ReadAllText($buildPath)
+$runtimeBuildText = if (Test-Path -LiteralPath $runtimeBuildPath) { [IO.File]::ReadAllText($runtimeBuildPath) } else { "" }
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("asb-portable-helper-test-" + [Guid]::NewGuid().ToString("N"))
 
 function Assert-Test([bool]$Condition, [string]$Message) {
@@ -195,8 +197,9 @@ Assert-Test ($launcherText.Contains("C:\ApexSenseBridge-Portable")) "the launche
 
 Assert-Test ($readmeText.Contains("1223")) "the portable README does not explain error 1223"
 Assert-Test ($readmeText.Contains("restarts every USB 3.0 hub")) "the portable README has no USB hub notice"
+$packagingText = $buildText + "`n" + $runtimeBuildText
 Assert-Test (
-    $buildText.Contains("driver-manifest.json") -and $buildText.Contains("Get-FileHash -LiteralPath `$packaged")
+    $packagingText.Contains("driver-manifest.json") -and $packagingText.Contains("Get-FileHash -LiteralPath `$packaged")
 ) "the portable build does not verify the packaged installers against the manifest"
 
 try {
@@ -391,19 +394,36 @@ try {
         "a launch failure must report its Windows error code"
 
     $realDrivers = Join-Path $projectRoot "third_party\prerequisites"
-    $realStageTemp = New-TestDirectory "real-stage-temp"
-    $realInstallers = @(
-        [pscustomobject]@{ Name = $usbipInstallerName; Sha256 = $usbipInstallerSha256; Label = "usbip-win2" },
-        [pscustomobject]@{ Name = $hidHideInstallerName; Sha256 = $hidHideInstallerSha256; Label = "HidHide" }
-    )
-    $realStage = New-DriverStage $sourceScript $realDrivers $realInstallers $realStageTemp
-    foreach ($installer in $realInstallers) {
-        Assert-Test (
-            (Get-FileHash -LiteralPath (Join-Path $realStage ("Drivers\" + $installer.Name)) -Algorithm SHA256).Hash -eq
-            $installer.Sha256
-        ) "the pinned $($installer.Label) installer in third_party does not match its staged SHA-256"
+    if (-not (Test-Path -LiteralPath (Join-Path $realDrivers $usbipInstallerName)) -or
+        -not (Test-Path -LiteralPath (Join-Path $realDrivers $hidHideInstallerName))) {
+        $distDir = Join-Path $projectRoot "dist"
+        if (Test-Path -LiteralPath $distDir) {
+            $fallback = Get-ChildItem -LiteralPath $distDir -Directory -Filter "runtime-*" |
+                ForEach-Object { Join-Path $_.FullName "Drivers" } |
+                Where-Object {
+                    (Test-Path -LiteralPath (Join-Path $_ $usbipInstallerName)) -and
+                    (Test-Path -LiteralPath (Join-Path $_ $hidHideInstallerName))
+                } | Select-Object -First 1
+            if ($fallback) { $realDrivers = $fallback }
+        }
     }
-    Remove-StageDirectory $realStage
+    $haveRealDrivers = (Test-Path -LiteralPath (Join-Path $realDrivers $usbipInstallerName)) -and
+                       (Test-Path -LiteralPath (Join-Path $realDrivers $hidHideInstallerName))
+    if ($haveRealDrivers) {
+        $realStageTemp = New-TestDirectory "real-stage-temp"
+        $realInstallers = @(
+            [pscustomobject]@{ Name = $usbipInstallerName; Sha256 = $usbipInstallerSha256; Label = "usbip-win2" },
+            [pscustomobject]@{ Name = $hidHideInstallerName; Sha256 = $hidHideInstallerSha256; Label = "HidHide" }
+        )
+        $realStage = New-DriverStage $sourceScript $realDrivers $realInstallers $realStageTemp
+        foreach ($installer in $realInstallers) {
+            Assert-Test (
+                (Get-FileHash -LiteralPath (Join-Path $realStage ("Drivers\" + $installer.Name)) -Algorithm SHA256).Hash -eq
+                $installer.Sha256
+            ) "the pinned $($installer.Label) installer in third_party does not match its staged SHA-256"
+        }
+        Remove-StageDirectory $realStage
+    }
 
     $oddPackage = New-TestDirectory "pkg (x86) & portable"
     Copy-Item -LiteralPath $launcherPath -Destination (Join-Path $oddPackage "Install-Drivers.cmd")

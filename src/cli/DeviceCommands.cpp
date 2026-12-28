@@ -7,6 +7,7 @@
 #include "diagnostics/Apex4GyroCapture.h"
 #include "diagnostics/HidDiagnostics.h"
 #include "dualsense/DualSenseFirmware.h"
+#include "dualsense/DualSenseInput.h"
 #include "dualsense/VirtualDualSense.h"
 #include "dualsense/AdaptiveTriggerBridge.h"
 #include "dualsense/AdaptiveTriggerTranslation.h"
@@ -19,6 +20,7 @@
 #include "flydigi/Apex5Protocol.h"
 #include "platform/HidTransport.h"
 #include "platform/AudioEndpointProtection.h"
+#include "platform/AudioRouting.h"
 #include "platform/PhysicalControllerIsolation.h"
 #include "platform/PhysicalInputSource.h"
 #include "platform/SessionControl.h"
@@ -52,6 +54,8 @@
 
 namespace asb::cli {
 namespace {
+
+constexpr double kAccelCountsPerGravity = asb::dualsense::kAccelCountsPerG;
 
 std::string dpadDescription(std::uint8_t dpad) {
     dpad &= 0x0F;
@@ -119,6 +123,10 @@ int runInputStatus(asb::flydigi::Apex5Device& device,
         std::cerr << "Complete APEX input source unavailable: " << error << '\n';
         return 3;
     }
+    if (device.identity() && device.identity()->isApex6()) {
+        input->setApex6Identity(device.identity()->deviceType(),
+                                device.identity()->apex6Firmware().main);
+    }
     const std::string warning = error;
 
     asb::dualsense::DualSenseInputState lastState{};
@@ -182,6 +190,13 @@ int runInputStatus(asb::flydigi::Apex5Device& device,
             << "  \"vendor_states\": " << stats.vendorStates << ",\n"
             << "  \"vendor_parse_failures\": " << stats.vendorParseFailures << ",\n"
             << "  \"vendor_read_failures\": " << stats.vendorReadFailures << ",\n"
+            << "  \"trigger_max_xinput\": [" << static_cast<unsigned>(stats.triggerSources.xinputMaxL2)
+            << ", " << static_cast<unsigned>(stats.triggerSources.xinputMaxR2) << "],\n"
+            << "  \"trigger_max_mapped_hid\": [" << static_cast<unsigned>(stats.triggerSources.mappedMaxL2)
+            << ", " << static_cast<unsigned>(stats.triggerSources.mappedMaxR2) << "],\n"
+            << "  \"trigger_max_vendor\": [" << static_cast<unsigned>(stats.triggerSources.vendorMaxL2)
+            << ", " << static_cast<unsigned>(stats.triggerSources.vendorMaxR2) << "],\n"
+            << "  \"trigger_fallback_used\": " << (stats.triggerSources.fallbackUsed ? "true" : "false") << ",\n"
             << "  \"lx\": " << static_cast<unsigned int>(lastState.lx) << ",\n"
             << "  \"ly\": " << static_cast<unsigned int>(lastState.ly) << ",\n"
             << "  \"rx\": " << static_cast<unsigned int>(lastState.rx) << ",\n"
@@ -228,6 +243,13 @@ int runInputStatus(asb::flydigi::Apex5Device& device,
                   << "vendor_states=" << stats.vendorStates << '\n'
                   << "vendor_parse_failures=" << stats.vendorParseFailures << '\n'
                   << "vendor_read_failures=" << stats.vendorReadFailures << '\n'
+                  << "trigger_max_xinput=" << static_cast<unsigned>(stats.triggerSources.xinputMaxL2)
+                  << ',' << static_cast<unsigned>(stats.triggerSources.xinputMaxR2) << '\n'
+                  << "trigger_max_mapped_hid=" << static_cast<unsigned>(stats.triggerSources.mappedMaxL2)
+                  << ',' << static_cast<unsigned>(stats.triggerSources.mappedMaxR2) << '\n'
+                  << "trigger_max_vendor=" << static_cast<unsigned>(stats.triggerSources.vendorMaxL2)
+                  << ',' << static_cast<unsigned>(stats.triggerSources.vendorMaxR2) << '\n'
+                  << "trigger_fallback_used=" << (stats.triggerSources.fallbackUsed ? "yes" : "no") << '\n'
                   << "sticks=" << static_cast<unsigned int>(lastState.lx) << ','
                   << static_cast<unsigned int>(lastState.ly) << ','
                   << static_cast<unsigned int>(lastState.rx) << ','
@@ -324,6 +346,66 @@ int commandList() {
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         printDevice(candidates[i], i);
     }
+    return 0;
+}
+
+int commandAudioDevices(int argc, char** argv) {
+    bool json = false;
+    for (int index = 2; index < argc; ++index) {
+        const std::string_view option = argv[index];
+        if (option == "--json") {
+            json = true;
+        } else {
+            std::cerr << "Unknown audio-devices option: " << option << "\n"
+                      << "Usage: ApexSenseBridge audio-devices [--json]\n";
+            return 1;
+        }
+    }
+
+    std::vector<asb::platform::AudioRoutingDevice> playback;
+    std::vector<asb::platform::AudioRoutingDevice> recording;
+    std::string error;
+    if (!asb::platform::enumerateAudioRoutingDevices(
+            asb::platform::AudioRoutingDeviceDirection::Playback, playback, error) ||
+        !asb::platform::enumerateAudioRoutingDevices(
+            asb::platform::AudioRoutingDeviceDirection::Recording, recording, error)) {
+        std::cerr << "Audio device enumeration failed: " << error << '\n';
+        return 2;
+    }
+
+    if (json) {
+        const auto printDevices = [](const auto& devices) {
+            for (std::size_t index = 0; index < devices.size(); ++index) {
+                const auto& device = devices[index];
+                std::cout << "    {\"id\": \"" << jsonEscape(device.id)
+                          << "\", \"name\": \"" << jsonEscape(device.name)
+                          << "\", \"is_default\": "
+                          << (device.isDefault ? "true" : "false") << "}";
+                if (index + 1 != devices.size()) std::cout << ',';
+                std::cout << '\n';
+            }
+        };
+        std::cout << "{\n  \"playback\": [\n";
+        printDevices(playback);
+        std::cout << "  ],\n  \"recording\": [\n";
+        printDevices(recording);
+        std::cout << "  ]\n}" << std::endl;
+        return 0;
+    }
+
+    const auto printNamed = [](std::string_view title, const auto& devices) {
+        std::cout << title << ":\n";
+        if (devices.empty()) {
+            std::cout << "  (none)\n";
+            return;
+        }
+        for (const auto& device : devices) {
+            std::cout << "  " << (device.isDefault ? "* " : "  ")
+                      << device.name << " [" << device.id << "]\n";
+        }
+    };
+    printNamed("Playback devices", playback);
+    printNamed("Recording devices", recording);
     return 0;
 }
 
@@ -607,11 +689,19 @@ int runApex6TestTrigger(asb::flydigi::Apex5Device& device,
         bridge.handle(feedback);
     }
 
+    asb::ApexMotionDiagnosticGuard motionRouting(device);
     std::unique_ptr<asb::platform::PhysicalInputSource> input;
     std::string inputError;
     if (!forceSweep) {
+        std::string motionError;
+        if (!motionRouting.enable(motionError)) {
+            std::cout << "Real trigger positions unavailable (" << motionError
+                      << "); a one-trigger effect may be felt on both triggers.\n";
+        }
         input = asb::platform::openPhysicalInputSource(device.info(), std::nullopt, inputError);
     }
+    device.setApex6ParkingEnabled(
+        input && input->backendName().find("vendor") != std::string_view::npos);
     if (!bridge.start(error)) {
         std::cerr << "Could not start the Apex 6 trigger test: " << error << '\n';
         return 4;
@@ -1987,6 +2077,10 @@ int commandTestGyro(int argc, char** argv) {
     if (!input) {
         return fail(3, "APEX input source unavailable: " + error);
     }
+    if (device->identity() && device->identity()->isApex6()) {
+        input->setApex6Identity(device->identity()->deviceType(),
+                                device->identity()->apex6Firmware().main);
+    }
     if (session &&
         (!session->publish(asb::platform::SessionPhase::Ready, 0, "Motion diagnostic ready", error) ||
          !session->signalReady(error))) {
@@ -2010,7 +2104,6 @@ int commandTestGyro(int argc, char** argv) {
 
     asb::dualsense::DualSenseInputState lastState{};
     bool received = false;
-    const bool sonyFrame = std::string_view(input->backendName()).substr(0, 5) == "apex6";
 
     while (std::chrono::steady_clock::now() < deadline &&
            !g_stopRequested.load(std::memory_order_relaxed) &&
@@ -2030,10 +2123,10 @@ int commandTestGyro(int argc, char** argv) {
             maxGyroZ = (std::max)(maxGyroZ, state.gyroZ);
 
             if (stream) {
-                const double ax = state.accelX / 10000.0;
-                const double ay = state.accelY / 10000.0;
-                const double az = state.accelZ / 10000.0;
-                const auto tilt = asb::motionTilt(sonyFrame, ax, ay, az);
+                const double ax = state.accelX / kAccelCountsPerGravity;
+                const double ay = state.accelY / kAccelCountsPerGravity;
+                const double az = state.accelZ / kAccelCountsPerGravity;
+                const auto tilt = asb::motionTilt(ax, ay, az);
                 const double pitchDeg = tilt.pitchDegrees;
                 const double rollDeg = tilt.rollDegrees;
 
@@ -2065,10 +2158,10 @@ int commandTestGyro(int argc, char** argv) {
         return 0;
     }
 
-    const double ax = lastState.accelX / 10000.0;
-    const double ay = lastState.accelY / 10000.0;
-    const double az = lastState.accelZ / 10000.0;
-    const auto tilt = asb::motionTilt(sonyFrame, ax, ay, az);
+    const double ax = lastState.accelX / kAccelCountsPerGravity;
+    const double ay = lastState.accelY / kAccelCountsPerGravity;
+    const double az = lastState.accelZ / kAccelCountsPerGravity;
+    const auto tilt = asb::motionTilt(ax, ay, az);
     const double pitchDeg = tilt.pitchDegrees;
     const double rollDeg = tilt.rollDegrees;
 
@@ -2083,6 +2176,13 @@ int commandTestGyro(int argc, char** argv) {
                   << "  \"samples\": " << sampleCount << ",\n"
                   << "  \"vendor_reports\": " << motionStats.vendorReports << ",\n"
                   << "  \"vendor_states\": " << motionStats.vendorStates << ",\n"
+                  << "  \"trigger_max_xinput\": [" << static_cast<unsigned>(motionStats.triggerSources.xinputMaxL2)
+                  << ", " << static_cast<unsigned>(motionStats.triggerSources.xinputMaxR2) << "],\n"
+                  << "  \"trigger_max_mapped_hid\": [" << static_cast<unsigned>(motionStats.triggerSources.mappedMaxL2)
+                  << ", " << static_cast<unsigned>(motionStats.triggerSources.mappedMaxR2) << "],\n"
+                  << "  \"trigger_max_vendor\": [" << static_cast<unsigned>(motionStats.triggerSources.vendorMaxL2)
+                  << ", " << static_cast<unsigned>(motionStats.triggerSources.vendorMaxR2) << "],\n"
+                  << "  \"trigger_fallback_used\": " << (motionStats.triggerSources.fallbackUsed ? "true" : "false") << ",\n"
                   << "  \"motion_detected\": " << (motionDetected ? "true" : "false") << ",\n"
                   << "  \"gyro_x\": " << lastState.gyroX << ",\n"
                   << "  \"gyro_y\": " << lastState.gyroY << ",\n"
@@ -2100,9 +2200,16 @@ int commandTestGyro(int argc, char** argv) {
                   << "Backend: " << backend << '\n'
                   << "Samples collected: " << sampleCount << '\n'
                   << "Vendor motion reports: " << motionStats.vendorStates << '\n'
+                  << "Trigger maxima (LT,RT) xinput=" << static_cast<unsigned>(motionStats.triggerSources.xinputMaxL2)
+                  << ',' << static_cast<unsigned>(motionStats.triggerSources.xinputMaxR2)
+                  << " mapped_hid=" << static_cast<unsigned>(motionStats.triggerSources.mappedMaxL2)
+                  << ',' << static_cast<unsigned>(motionStats.triggerSources.mappedMaxR2)
+                  << " vendor=" << static_cast<unsigned>(motionStats.triggerSources.vendorMaxL2)
+                  << ',' << static_cast<unsigned>(motionStats.triggerSources.vendorMaxR2)
+                  << " fallback_used=" << (motionStats.triggerSources.fallbackUsed ? "yes" : "no") << '\n'
                   << "Motion detected: " << (motionDetected ? "YES" : "NO (still)") << '\n'
                   << "Latest Gyro (deg/s units): X=" << lastState.gyroX << " Y=" << lastState.gyroY << " Z=" << lastState.gyroZ << '\n'
-                  << "Latest Accel (10000=1G):   X=" << lastState.accelX << " Y=" << lastState.accelY << " Z=" << lastState.accelZ << '\n'
+                  << "Latest Accel (8192=1G):   X=" << lastState.accelX << " Y=" << lastState.accelY << " Z=" << lastState.accelZ << '\n'
                   << "Orientation: Pitch=" << static_cast<int>(pitchDeg) << " deg  Roll=" << static_cast<int>(rollDeg) << " deg\n";
     }
 

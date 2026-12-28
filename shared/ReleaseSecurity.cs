@@ -11,8 +11,17 @@ namespace ApexSenseBridge.Security
     public static class ReleaseSecurity
     {
         private const string ExpectedAssetName = "ApexSenseBridge-Setup.exe";
-        private const string ExpectedProductName = "ApexSenseBridge";        private const string ExpectedDownloadPrefix =
-            "/ReynArts/ApexSenseBridge/releases/download/";
+        private const string ExpectedPulseAssetPrefix = "ApexSenseBridge-Pulse-Setup-";
+        private const string ExpectedProductName = "ApexSenseBridge";
+        private const string ExpectedPulseProductName = "ApexSenseBridge Pulse";
+        private const string ExpectedDownloadPrefix =
+            "/Zey0829/ApexSenseBridge-Pulse/releases/download/";
+        private const string ProjectTestCertificateSha256 =
+            "1A08B215F38AB47D6363F2F17B44FC671B1E63DC06D15A5D5770E6C30F64A594";
+        private const uint TrustOk = 0;
+        private const uint CertUntrustedRoot = 0x800B0109;
+        private const uint StateActionVerify = 1;
+        private const uint StateActionClose = 2;
 
         private static readonly Guid WinTrustActionGenericVerifyV2 =
             new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
@@ -51,10 +60,38 @@ namespace ApexSenseBridge.Security
             [In] ref Guid actionId,
             [In] ref WinTrustData trustData);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CryptProviderCert
+        {
+            public uint StructSize;
+            public IntPtr CertContext;
+        }
+
+        [DllImport("wintrust.dll", ExactSpelling = true)]
+        private static extern IntPtr WTHelperProvDataFromStateData(IntPtr stateData);
+
+        [DllImport("wintrust.dll", ExactSpelling = true)]
+        private static extern IntPtr WTHelperGetProvSignerFromChain(
+            IntPtr providerData, uint signerIndex,
+            [MarshalAs(UnmanagedType.Bool)] bool counterSigner, uint counterSignerIndex);
+
+        [DllImport("wintrust.dll", ExactSpelling = true)]
+        private static extern IntPtr WTHelperGetProvCertFromChain(
+            IntPtr signer, uint certificateIndex);
+
         public static bool IsExpectedSetupAsset(string name, string downloadUrl)
         {
-            if (!string.Equals(name, ExpectedAssetName,
-                StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+
+            bool expectedName = string.Equals(name, ExpectedAssetName,
+                StringComparison.OrdinalIgnoreCase) ||
+                (name.StartsWith(ExpectedPulseAssetPrefix, StringComparison.OrdinalIgnoreCase) &&
+                 name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                 name.Length > ExpectedPulseAssetPrefix.Length + 4);
+            if (!expectedName)
             {
                 return false;
             }
@@ -69,11 +106,25 @@ namespace ApexSenseBridge.Security
                        StringComparison.OrdinalIgnoreCase);
         }
 
+        public static bool IsPulseSetupDownloadUrl(string downloadUrl)
+        {
+            if (string.IsNullOrWhiteSpace(downloadUrl) ||
+                !Uri.TryCreate(downloadUrl, UriKind.Absolute, out Uri uri))
+            {
+                return false;
+            }
+
+            string name = Path.GetFileName(uri.AbsolutePath);
+            return IsExpectedSetupAsset(name, downloadUrl) &&
+                   name.StartsWith(ExpectedPulseAssetPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool VerifyInstaller(
             string installerPath,
             string expectedVersion,
             string currentBinaryPath,
-            out string error)
+            out string error,
+            bool allowUnsignedPulseSetup = false)
         {
             error = null;
             if (string.IsNullOrWhiteSpace(installerPath) ||
@@ -97,10 +148,19 @@ namespace ApexSenseBridge.Security
                 return false;
             }
 
-            if (!HasTrustedAuthenticodeSignature(installerPath))
+            if (!HasAcceptedSignature(installerPath))
             {
-                error = "The setup Authenticode signature is missing or untrusted.";
-                return false;
+                bool unsignedPulse = allowUnsignedPulseSetup &&
+                    string.Equals(NormalizeVersionField(versionInfo.ProductName),
+                        ExpectedPulseProductName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(expectedVersion);
+                if (!unsignedPulse)
+                {
+                    error = "The setup Authenticode signature is missing or untrusted.";
+                    return false;
+                }
+
+                return true;
             }
 
             try
@@ -115,7 +175,7 @@ namespace ApexSenseBridge.Security
                 using (var installerCertificate = new X509Certificate2(
                     X509Certificate.CreateFromSignedFile(installerPath)))
                 {
-                    string currentSubject = HasTrustedAuthenticodeSignature(currentBinaryPath)
+                    string currentSubject = HasPublisherSignature(currentBinaryPath)
                         ? ReadSignerSubject(currentBinaryPath)
                         : string.Empty;
                     bool accepted = string.IsNullOrEmpty(currentSubject)
@@ -161,19 +221,30 @@ namespace ApexSenseBridge.Security
 
         internal static bool IsExpectedProductName(string productName)
         {
-            return string.Equals(NormalizeVersionField(productName),
-                ExpectedProductName, StringComparison.OrdinalIgnoreCase);
+            string normalized = NormalizeVersionField(productName);
+            return string.Equals(normalized, ExpectedProductName,
+                       StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(normalized, ExpectedPulseProductName,
+                       StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool MatchesReleaseVersion(
             string productVersion, string expectedVersion)
         {
+            string actualText = NormalizeVersionField(productVersion).TrimStart('v', 'V');
+            string expectedText = NormalizeVersionField(expectedVersion).TrimStart('v', 'V');
+            if (actualText.EndsWith("-pulse", StringComparison.OrdinalIgnoreCase))
+            {
+                actualText = actualText.Substring(0, actualText.Length - "-pulse".Length);
+            }
+            if (expectedText.EndsWith("-pulse", StringComparison.OrdinalIgnoreCase))
+            {
+                expectedText = expectedText.Substring(0, expectedText.Length - "-pulse".Length);
+            }
             Version expected;
             Version actual;
-            return Version.TryParse(
-                       NormalizeVersionField(expectedVersion).TrimStart('v', 'V'),
-                       out expected) &&
-                   Version.TryParse(NormalizeVersionField(productVersion), out actual) &&
+            return Version.TryParse(expectedText, out expected) &&
+                   Version.TryParse(actualText, out actual) &&
                    expected.Major == actual.Major &&
                    expected.Minor == actual.Minor &&
                    expected.Build == actual.Build;
@@ -230,6 +301,61 @@ namespace ApexSenseBridge.Security
 
         internal static bool HasTrustedAuthenticodeSignature(string path)
         {
+            byte[] signer;
+            return VerifySignature(path, out signer) == TrustOk;
+        }
+
+        internal static bool HasAcceptedSignature(string path)
+        {
+            byte[] signer;
+            uint status = VerifySignature(path, out signer);
+            return status == TrustOk || IsProjectTestSignature(status, signer);
+        }
+
+        internal static bool HasPublisherSignature(string path)
+        {
+            byte[] signer;
+            uint status = VerifySignature(path, out signer);
+            return status == TrustOk && !IsProjectTestSignature(status, signer);
+        }
+
+        internal static bool IsProjectTestSignature(uint status, byte[] signer)
+        {
+            if ((status != TrustOk && status != CertUntrustedRoot) ||
+                signer == null || signer.Length == 0)
+            {
+                return false;
+            }
+
+            using (var sha = SHA256.Create())
+            {
+                return string.Equals(
+                    BitConverter.ToString(sha.ComputeHash(signer)).Replace("-", string.Empty),
+                    ProjectTestCertificateSha256, StringComparison.Ordinal);
+            }
+        }
+
+        private static byte[] ReadVerifiedSigner(IntPtr stateData)
+        {
+            if (stateData == IntPtr.Zero) return null;
+            IntPtr provider = WTHelperProvDataFromStateData(stateData);
+            if (provider == IntPtr.Zero) return null;
+            IntPtr signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            if (signer == IntPtr.Zero) return null;
+            IntPtr certificatePointer = WTHelperGetProvCertFromChain(signer, 0);
+            if (certificatePointer == IntPtr.Zero) return null;
+            var certificate = (CryptProviderCert)Marshal.PtrToStructure(
+                certificatePointer, typeof(CryptProviderCert));
+            if (certificate.CertContext == IntPtr.Zero) return null;
+            using (var parsed = new X509Certificate2(certificate.CertContext))
+            {
+                return parsed.RawData;
+            }
+        }
+
+        internal static uint VerifySignature(string path, out byte[] signer)
+        {
+            signer = null;
             var fileInfo = new WinTrustFileInfo
             {
                 StructSize = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo)),
@@ -252,11 +378,26 @@ namespace ApexSenseBridge.Security
                     RevocationChecks = 0, // WTD_REVOKE_NONE
                     UnionChoice = 1, // WTD_CHOICE_FILE
                     FileInfo = fileInfoPointer,
-                    StateAction = 0,
+                    StateAction = StateActionVerify,
                     ProviderFlags = 0x00001000 // WTD_CACHE_ONLY_URL_RETRIEVAL
                 };
                 var action = WinTrustActionGenericVerifyV2;
-                return WinVerifyTrust(new IntPtr(-1), ref action, ref trustData) == 0;
+                uint status = WinVerifyTrust(new IntPtr(-1), ref action, ref trustData);
+                try
+                {
+                    signer = ReadVerifiedSigner(trustData.StateData);
+                }
+                catch (CryptographicException)
+                {
+                    signer = null;
+                }
+                finally
+                {
+                    trustData.StateAction = StateActionClose;
+                    WinVerifyTrust(new IntPtr(-1), ref action, ref trustData);
+                }
+
+                return status;
             }
             finally
             {

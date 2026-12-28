@@ -166,7 +166,7 @@ bool nextAudioGateState(bool open, double ratio) noexcept {
 }
 
 bool isPersistentAudioNativeTriggerType(std::uint8_t type) noexcept {
-    return type == 0x21 || type == 0x22 || type == 0x23 || type == 0x27;
+    return type == 0x21 || type == 0x22 || type == 0x23 || type == 0x26 || type == 0x27;
 }
 
 void AudioTriggerAssistState::reset() noexcept {
@@ -180,10 +180,29 @@ bool AudioTriggerAssistState::observeNative(
     const unsigned mask = static_cast<unsigned>(effect[1]) |
                           (static_cast<unsigned>(effect[2]) << 8U);
 
-    // Normal or an empty mask means the game (or the user) released the
-    // trigger. Release native ownership immediately; this is the only way a
-    // persistent effect stops owning the trigger.
-    if (type == 0 || type == kAudioTriggerNormalType || mask == 0) {
+    // Empty blocks are keep-alives on the bridge: it neither rewrites the
+    // native effect nor clears a latched synthetic effect.
+    if (type == 0) return false;
+
+    if (!translatable) {
+        // The bridge cannot apply this frame. If a synthetic effect is still
+        // latched on the controller the native frame leaves it there; ask the
+        // caller to send Normal first so a stale 0x26 cannot stick.
+        const bool releaseSynthetic = ownActive;
+        ownActive = false;
+        lastEffect = {};
+        lastSentTick = tick;
+        nativeOwns = true;
+        nativePersistent = isPersistentAudioNativeTriggerType(type);
+        nativeType = type;
+        nativeEffect = effect;
+        nativeTick = tick;
+        return releaseSynthetic;
+    }
+
+    // Normal or a zero mask is a real release: the bridge writes Normal, so
+    // both native ownership and any synthetic latch end here.
+    if (type == kAudioTriggerNormalType || mask == 0) {
         nativeOwns = false;
         nativePersistent = false;
         nativeType = type;
@@ -198,23 +217,12 @@ bool AudioTriggerAssistState::observeNative(
         return false;
     }
 
-    bool releaseSynthetic = false;
-    if (!translatable) {
-        // The bridge cannot apply this frame. If a synthetic effect is still
-        // latched on the controller the native frame leaves it there; ask the
-        // caller to send Normal first so a stale 0x26 cannot stick.
-        releaseSynthetic = ownActive;
-        ownActive = false;
-        lastEffect = {};
-        lastSentTick = tick;
-    }
-
     nativeOwns = true;
     nativePersistent = isPersistentAudioNativeTriggerType(type);
     nativeType = type;
     nativeEffect = effect;
     nativeTick = tick;
-    return releaseSynthetic;
+    return false;
 }
 
 bool AudioTriggerAssistState::nativeActive(

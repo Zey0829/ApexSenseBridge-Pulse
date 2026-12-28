@@ -26,6 +26,61 @@ namespace ApexSenseBridgeTray.Services
                     (fixApplied || !game.HapticFeedbackManualFix));
         }
 
+        public static bool IsTelemetryActive(
+            TraySettings settings,
+            PulseTelemetryRoute telemetry)
+        {
+            return settings != null &&
+                   settings.AutoDetectGames &&
+                   settings.PulseAutoRouting &&
+                   settings.PulseTelemetryRouting &&
+                   telemetry != null &&
+                   telemetry.Enabled &&
+                   telemetry.Executables != null &&
+                   telemetry.Executables.Count > 0;
+        }
+
+        public static bool IsTelemetryControllerSupported(string controllerStatus)
+        {
+            return string.Equals(controllerStatus, "apex4", System.StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(controllerStatus, "apex5", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsTelemetryRoute(
+            TraySettings settings,
+            PulseTelemetryRoute telemetry,
+            string fileName,
+            string exeTitle,
+            string controllerStatus = null)
+        {
+            if (controllerStatus != null && !IsTelemetryControllerSupported(controllerStatus))
+            {
+                return false;
+            }
+            return IsTelemetryActive(settings, telemetry) &&
+                   telemetry.Matches(fileName, exeTitle);
+        }
+
+        public static bool IsExcludedByUser(
+            TraySettings settings,
+            SupportedGame game,
+            string executableTitle,
+            string folderName,
+            string fileName)
+        {
+            if (settings == null) return false;
+            if (game != null &&
+                (settings.IsGameExcluded(game.Normalized) || settings.IsGameExcluded(game.Title)))
+            {
+                return true;
+            }
+            return settings.IsGameExcluded(executableTitle) ||
+                   settings.IsGameExcluded(folderName) ||
+                   settings.IsGameExcluded(fileName) ||
+                   (game != null && game.SteamAppIdVerified && game.SteamAppId > 0 &&
+                    settings.IsGameExcluded(game.SteamAppId.ToString()));
+        }
+
         public static bool CanToggleManualFix(SupportedGame game, bool isExcluded)
         {
             return game != null && game.RequiresManualFix && !isExcluded;
@@ -64,13 +119,7 @@ namespace ApexSenseBridgeTray.Services
             string folderName,
             string fileName)
         {
-            return settings.IsGameExcluded(game.Normalized) ||
-                   settings.IsGameExcluded(game.Title) ||
-                   settings.IsGameExcluded(executableTitle) ||
-                   settings.IsGameExcluded(folderName) ||
-                   settings.IsGameExcluded(fileName) ||
-                   (game.SteamAppIdVerified && game.SteamAppId > 0 &&
-                    settings.IsGameExcluded(game.SteamAppId.ToString()));
+            return IsExcludedByUser(settings, game, executableTitle, folderName, fileName);
         }
     }
 }

@@ -6,10 +6,13 @@
 #include "dualsense/Apex6HapticShaping.h"
 #include "dualsense/Apex6PcmGain.h"
 #include "dualsense/Apex6TriggerEffect.h"
+#include "dualsense/EffectStrength.h"
+#include "dualsense/FeedbackRouter.h"
 #include "flydigi/Apex6Protocol.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -1059,11 +1062,11 @@ void testLowFrequencyVibrationIsAPulseTrain() {
     append(positions, hold(0, 5));
     append(positions, hold(200, 60));
     const auto samples = flatten(player.play(positions));
-    int peak = 0;
+    int pulsePeak = 0;
     unsigned pulses = 0;
     unsigned zeros = 100;
     for (const auto sample : samples) {
-        peak = (std::max)(peak, std::abs(int(sample)));
+        pulsePeak = (std::max)(pulsePeak, std::abs(int(sample)));
         if (sample == 0) {
             ++zeros;
         } else {
@@ -1071,11 +1074,53 @@ void testLowFrequencyVibrationIsAPulseTrain() {
             zeros = 0;
         }
     }
-    assert(peak >= 70 && peak <= 89);
+    assert(pulsePeak >= 70 && pulsePeak <= 89);
     assert(pulses >= 5 && pulses <= 6);
 
     const auto slow = decodeNative({0x26, 0xF0, 0x03, 0x00, 0xB0, 0x6D, 0x1B, 0, 0, 31, 0});
     assert(slow.type == Apex6TriggerType::Vibration && slow.frequency == 31);
+
+    const auto gapped = decodeNative(zoneBytes(0x26, (1U << 2) | (1U << 7),
+        {0, 0, 2, 0, 0, 0, 0, 4, 0, 0}, 12));
+    assert(gapped.rhythm.zoned && gapped.rhythm.activeTo == 204);
+    assert(settledPeak(gapped, 64) > 0);
+    assert(settledPeak(gapped, 192) > settledPeak(gapped, 64));
+    Player playGapped{gapped};
+    (void)playGapped.play(hold(64, 4));
+    assert(peak(playGapped.next(120)) == 0);
+    const auto nextZone = playGapped.next(192);
+    assert(nextZone[0] == 0 && peak(nextZone) > 0);
+    assert(peak(playGapped.next(225)) == 0);
+}
+
+void testZonedPulseTrainKeepsItsCadenceNearEdges() {
+    using namespace asb::dualsense;
+    const auto jitter = [](const Apex6TriggerEffect& effect, int low, int high) {
+        Player player{effect};
+        std::vector<int> positions;
+        for (int frame = 0; frame < 64; ++frame) positions.push_back(frame % 2 ? low : high);
+        unsigned active = 0;
+        for (const auto& frame : player.play(positions)) {
+            if (peak(frame) > 0) ++active;
+        }
+        assert(player.state.trainActive && player.state.trainElapsed == 64U * 8U);
+        return active;
+    };
+    const auto fromRest = decodeNative(zoneBytes(0x26, 0x3FF, {8, 8, 8, 8, 8, 8, 8, 8, 8, 8}, 4));
+    assert(fromRest.rhythm.zoned);
+    const auto steady = jitter(fromRest, 9, 9);
+    assert(steady > 0 && steady < 32);
+    assert(jitter(fromRest, 7, 9) == steady);
+    const auto fromZone3 = decodeNative(zoneBytes(0x26, 0x3F8, {0, 0, 0, 8, 8, 8, 8, 8, 8, 8}, 4));
+    assert(jitter(fromZone3, 76, 79) <= steady);
+    assert(jitter(fromZone3, 74, 82) <= steady);
+
+    Player repress{fromRest};
+    (void)repress.play(hold(200, 10));
+    assert(peak(repress.next(0)) == 0 && !repress.state.trainActive);
+    assert(settledPeak(fromRest, 4) == 0);
+    const auto again = repress.next(200);
+    assert(again[0] == 0 && peak(again) > 0);
 }
 
 void testVibrationStartPlaysADetent() {
@@ -1213,7 +1258,11 @@ public:
     const asb::HidDeviceInfo& info() const noexcept override { return info_; }
 
     bool writeOutputReport(std::span<const std::uint8_t> report,
-                           std::string&) override {
+                           std::string& error) override {
+        if (disconnected.load()) {
+            error = "simulated receiver power loss";
+            return false;
+        }
         writes.emplace_back(report.begin(), report.end());
         if (report.size() == 33 &&
             report[3] == asb::flydigi::apex6::kCmdGetInfo) {
@@ -1247,6 +1296,7 @@ public:
 
     asb::HidDeviceInfo info_{};
     std::deque<std::vector<std::uint8_t>> replies;
+    std::atomic<bool> disconnected{false};
     std::vector<std::vector<std::uint8_t>> writes;
 };
 
@@ -1346,6 +1396,25 @@ void testPcmGainCurve() {
     assert(scaleApex6Pcm(10028, 200) == 59); // ZZZ capture peak, not a linear 2x/clipping boost.
     assert(scaleApex6Pcm(1000, 999) == scaleApex6Pcm(1000, 200));
     assert(scaleApex6Pcm(1000, 0) == scaleApex6Pcm(1000));
+    using asb::dualsense::scaleApex6GripPcm;
+    int previousHigh = -127;
+    for (int sample = -32768; sample <= 32767; ++sample) {
+        const auto pcm = static_cast<std::int16_t>(sample);
+        const int plain = std::abs(int(scaleApex6Pcm(pcm)));
+        assert(scaleApex6GripPcm(pcm, 100, 100) == scaleApex6Pcm(pcm));
+        assert(scaleApex6GripPcm(pcm, 0, 100) == 0);
+        const int medium = std::abs(int(scaleApex6GripPcm(pcm, 150, 100)));
+        const int high = int(scaleApex6GripPcm(pcm, 200, 100));
+        assert(plain <= medium && medium <= std::abs(high) && std::abs(high) <= 127);
+        assert(high >= previousHigh);
+        previousHigh = high;
+    }
+    assert(scaleApex6GripPcm(10028, 150, 100) == 58);
+    assert(scaleApex6GripPcm(10028, 200, 100) == 77);
+    assert(scaleApex6GripPcm(10028, 200, 150) == 77);
+    assert(scaleApex6GripPcm(16384, 200, 100) > 117 && scaleApex6GripPcm(16384, 200, 100) < 121);
+    assert(scaleApex6GripPcm(200, 200, 100) == 1 && scaleApex6Pcm(200) == 0);
+    assert(scaleApex6GripPcm(32767, 200, 100) == 127 && scaleApex6GripPcm(-32768, 200, 100) == -127);
 }
 
 void testApex6EnvelopeThresholdPolicy() {
@@ -1406,17 +1475,18 @@ void testStrength(unsigned strength, double threshold, int pcmAmplitude = 30000,
         }
     }
     if (strength == 0) assert(maximumGrip == 0);
-    else assert(maximumGrip == int(scaleApex6Pcm(static_cast<std::int16_t>(pcmAmplitude), gain)) * int(strength) / 100);
+    else assert(maximumGrip == std::abs(int(scaleApex6GripPcm(
+        static_cast<std::int16_t>(pcmAmplitude), strength, gain))));
     if (strength == 0) assert(maximumTrigger == 0);
-    else assert(maximumTrigger > 0 && maximumTrigger <= int(strength));
+    else assert(maximumTrigger > 0 && maximumTrigger <= int((std::min)(strength, 100U)));
     const auto stats = bridge.stats();
     if (strength == 0) assert(stats.waveformActiveRendered == 0);
     else assert(stats.waveformActiveRendered > 0);
     assert(stats.waveformLeftThresholded == 0 && stats.waveformRightThresholded == 0);
     assert(stats.pcmGainPercent == gain);
     assert(stats.pcmOutputLeftPeak == static_cast<unsigned>(maximumGrip));
-    const auto expectedRight = leftOnly ? 0 :
-        std::abs(int(scaleApex6Pcm(static_cast<std::int16_t>(-pcmAmplitude), gain))) * int(strength) / 100;
+    const auto expectedRight = leftOnly ? 0 : std::abs(int(scaleApex6GripPcm(
+        static_cast<std::int16_t>(-pcmAmplitude), strength, gain)));
     assert(stats.pcmOutputRightPeak == static_cast<unsigned>(expectedRight));
 }
 
@@ -1636,6 +1706,39 @@ void testTriggerReleaseSendsExplicitZeroFrames() {
         ++zeroFrames;
     }
     assert(zeroFrames >= 3);
+}
+
+void testRepeatedTriggerOffStillClearsEffect() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+
+    auto* transport = new FakeApex6Transport();
+    Apex5Device device{TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    Apex6HapticBridge bridge(device, {}, true);
+    assert(bridge.start(error));
+    bridge.updateTriggerPositions(255, 0);
+
+    DualSenseFeedback kick{};
+    kick.enableBits1 = 0x08;
+    kick.leftTriggerEffect = {0x26, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0x3F, 0, 0, 4, 0};
+    bridge.handle(kick);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    DualSenseFeedback off{};
+    off.enableBits1 = 0x08;
+    off.leftTriggerEffect[0] = 0x05;
+    std::uint64_t framesAfterClear = 0;
+    for (unsigned repeat = 0; repeat < 30; ++repeat) {
+        bridge.handle(off);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        if (repeat == 14) framesAfterClear = bridge.stats().leftTriggerFrames;
+    }
+    const auto stats = bridge.stats();
+    assert(bridge.stop(error));
+    assert(framesAfterClear > 0);
+    assert(stats.leftTriggerFrames == framesAfterClear);
+    assert(stats.triggerStops == 1);
 }
 
 struct TriggerFrame {
@@ -1958,6 +2061,36 @@ bool reportIsSilent(const std::vector<std::uint8_t>& report) {
     return true;
 }
 
+void testIdleKeepalivesLeaveMotorChannelsOff() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+    constexpr std::uint8_t kMotorChannelBits = 0x1C;
+    for (const unsigned rate : {1000U, 2000U}) {
+        auto* transport = new FakeApex6Transport();
+        Apex5Device device{TransportPtr(transport)};
+        std::string error;
+        assert(device.verifyIdentity(error));
+        Apex6HapticBridge bridge(device, {}, true, 100, 100, 100, 0, 100, rate);
+        assert(bridge.start(error));
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        assert(bridge.stop(error));
+        const auto keepalives = bridge.stats().idleKeepalives;
+        assert(keepalives > 0);
+        const auto reports = realtimeReports(*transport);
+        const auto disable = reports.end() - 3;
+        const auto first = std::find_if(reports.begin(), disable, [](const auto& report) {
+            return (report[5] & kMotorChannelBits) == 0;
+        });
+        assert(static_cast<std::uint64_t>(std::distance(first, disable)) == keepalives);
+        for (auto report = first; report != disable; ++report) {
+            assert(((*report)[5] & kMotorChannelBits) == 0 && reportIsSilent(*report));
+        }
+        for (auto report = reports.begin(); report != first; ++report) {
+            assert(((*report)[5] & 0x18) == 0x18);
+        }
+    }
+}
+
 void testApex6TwoKilohertzNativePcm() {
     using namespace asb::dualsense;
     using namespace asb::flydigi;
@@ -2111,10 +2244,258 @@ void testApex6SampleRateIsSanitised() {
     assert(normal.stats().sampleRateHz == 1000);
 }
 
+void testLiveGripStrengthAndMute() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+    auto* transport = new FakeApex6Transport();
+    Apex5Device device{TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    asb::haptics::HapticConfig config{};
+    config.activationThreshold = 0.0;
+    Apex6HapticBridge bridge(device, config, true, 100, 100, 100);
+    bridge.updateTriggerPositions(200, 200);
+    assert(bridge.start(error));
+    DualSenseFeedback waveform{};
+    waveform.kind = FeedbackKind::AudioHapticWaveform;
+    waveform.leftHapticSamples.fill(static_cast<std::int16_t>(30000));
+    waveform.rightHapticSamples.fill(static_cast<std::int16_t>(-30000));
+    unsigned sequence = 0;
+    const auto feed = [&](unsigned blocks) {
+        for (unsigned index = 0; index < blocks; ++index) {
+            waveform.audioSequence = ++sequence;
+            bridge.handle(waveform);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+    const auto rendered = [&] { return bridge.stats().waveformActiveRendered; };
+    const auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(80)); };
+
+    feed(6);
+    settle();
+    assert(rendered() > 0);
+
+    bridge.setGripMute(true);
+    settle();
+    const auto muted = rendered();
+    feed(6);
+    settle();
+    assert(rendered() == muted);
+
+    bridge.setGripMute(false);
+    bridge.setVibrationStrengthPercent(0);
+    settle();
+    const auto silenced = rendered();
+    feed(6);
+    settle();
+    assert(rendered() == silenced);
+
+    bridge.setVibrationStrengthPercent(100);
+    feed(6);
+    settle();
+    assert(rendered() > silenced);
+    assert(bridge.stop(error));
+}
+
+void testLiveTriggerEffectsOffKeepsGrips() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+    const auto run = [](bool effectsOff, unsigned strength) {
+        auto* transport = new FakeApex6Transport();
+        Apex5Device device{TransportPtr(transport)};
+        std::string error;
+        assert(device.verifyIdentity(error));
+        asb::haptics::HapticConfig config{};
+        config.activationThreshold = 0.0;
+        Apex6HapticBridge bridge(device, config, true, 100, 100, 100);
+        bridge.setTriggerEffectsOff(effectsOff);
+        bridge.setTriggerStrengthPercent(strength);
+        bridge.updateTriggerPositions(200, 200);
+        assert(bridge.start(error));
+        DualSenseFeedback trigger{};
+        trigger.enableBits1 = 0x0C;
+        trigger.leftTriggerEffect = {1, 0, 100};
+        trigger.rightTriggerEffect = trigger.leftTriggerEffect;
+        bridge.handle(trigger);
+        DualSenseFeedback waveform{};
+        waveform.kind = FeedbackKind::AudioHapticWaveform;
+        waveform.leftHapticSamples.fill(static_cast<std::int16_t>(30000));
+        waveform.rightHapticSamples.fill(static_cast<std::int16_t>(-30000));
+        for (unsigned sequence = 1; sequence <= 6; ++sequence) {
+            waveform.audioSequence = sequence;
+            bridge.handle(waveform);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        assert(bridge.stop(error));
+        int maximumGrip = 0;
+        int maximumTrigger = 0;
+        for (const auto& report : transport->writes) {
+            if (report[3] != apex6::kCmdRealtimeMotor) continue;
+            for (std::size_t sample = 0; sample < 8; ++sample) {
+                maximumGrip = (std::max)(maximumGrip, std::abs(int(report[7 + sample * 3]) - 128));
+                maximumTrigger = (std::max)(maximumTrigger, std::abs(int(report[6 + sample * 3]) - 128));
+            }
+        }
+        return std::pair{maximumGrip, maximumTrigger};
+    };
+    const auto reference = run(false, 100);
+    assert(reference.first > 0 && reference.second > 0);
+    const auto off = run(true, 100);
+    assert(off.first == reference.first && off.second == 0);
+    const auto zero = run(false, 0);
+    assert(zero.first == reference.first && zero.second == 0);
+    const auto half = run(false, 50);
+    assert(half.second > 0 && half.second < reference.second);
+}
+
+void testExtendedTriggerStrengthCurve() {
+    using namespace asb::dualsense;
+    for (int value = -127; value <= 127; ++value) {
+        const auto sample = static_cast<std::int8_t>(value);
+        int previous = 0;
+        for (unsigned percent = 0; percent <= 200; ++percent) {
+            const int scaled = int(scaleApex6TriggerDrive(sample, percent, kApex6TriggerNativeMaximumDrive));
+            if (percent <= 100) assert(scaled == int(scaleEffectStrength(sample, percent)));
+            else assert(std::abs(scaled) >= std::abs(value) &&
+                        std::abs(scaled) <= (std::max)(std::abs(value), int(kApex6TriggerNativeMaximumDrive)));
+            assert(std::abs(scaled) >= previous && (scaled == 0 || (scaled > 0) == (value > 0)));
+            previous = std::abs(scaled);
+        }
+    }
+    assert(scaleApex6TriggerDrive(std::int8_t{30}, 200, kApex6TriggerNativeMaximumDrive) == 60);
+    assert(scaleApex6TriggerDrive(std::int8_t{54}, 150, kApex6TriggerNativeMaximumDrive) == 80);
+    assert(scaleApex6TriggerDrive(std::int8_t{54}, 200, kApex6TriggerNativeMaximumDrive) == 94);
+    assert(scaleApex6TriggerDrive(std::int8_t{120}, 200, kApex6TriggerNativeMaximumDrive) == 120);
+    assert(scaleApex6TriggerDrive(std::int8_t{-128}, 200, kApex6TriggerNativeMaximumDrive) == -127);
+}
+
+void testExtendedGripStrengthCurve() {
+    using namespace asb::dualsense;
+    for (int value = -128; value <= 127; ++value) {
+        const auto sample = static_cast<std::int8_t>(value);
+        int previous = int(scaleApex6GripStrength(sample, 0));
+        for (unsigned percent = 0; percent <= 200; ++percent) {
+            const int scaled = int(scaleApex6GripStrength(sample, percent));
+            if (percent <= 100) assert(scaled == int(scaleEffectStrength(sample, percent)));
+            else assert(std::abs(scaled) <= 127);
+            if (value >= 0) assert(scaled >= previous);
+            else if (value > -128) assert(scaled <= previous);
+            previous = scaled;
+        }
+        assert(scaleApex6GripStrength(sample, 201) == scaleApex6GripStrength(sample, 200));
+        assert(scaleApex6GripStrength(sample, 5000) == scaleApex6GripStrength(sample, 200));
+        if (value > 0) {
+            for (unsigned percent = 0; percent <= 200; ++percent) {
+                assert(scaleApex6GripStrength(static_cast<std::int8_t>(-value), percent) ==
+                       -scaleApex6GripStrength(sample, percent));
+            }
+        }
+    }
+    assert(scaleApex6GripStrength(std::int8_t{-128}, 200) == -127);
+    assert(scaleApex6GripStrength(std::int8_t{10}, 200) == 20);
+    assert(scaleApex6GripStrength(std::int8_t{10}, 150) == 15);
+    assert(scaleApex6GripStrength(std::int8_t{100}, 150) == 126);
+    assert(scaleApex6GripStrength(std::int8_t{127}, 101) == 127);
+}
+
+void testExtendedGripStrengthOnRumble() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+    const auto peak = [](unsigned strength, bool live) {
+        auto* transport = new FakeApex6Transport();
+        Apex5Device device{TransportPtr(transport)};
+        std::string error;
+        assert(device.verifyIdentity(error));
+        asb::haptics::HapticConfig config{};
+        config.activationThreshold = 0.0;
+        Apex6HapticBridge bridge(device, config, true, 100, live ? 100 : strength, 100);
+        if (live) bridge.setVibrationStrengthPercent(strength);
+        bridge.updateTriggerPositions(200, 200);
+        assert(bridge.start(error));
+        DualSenseFeedback rumble{};
+        rumble.enableBits1 = 0x03;
+        rumble.rumbleLeft = 255;
+        rumble.rumbleRight = 255;
+        bridge.handle(rumble);
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        assert(bridge.stop(error));
+        int maximum = 0;
+        for (const auto& report : transport->writes) {
+            if (report[3] != apex6::kCmdRealtimeMotor) continue;
+            for (std::size_t sample = 0; sample < 8; ++sample) {
+                maximum = (std::max)(maximum, std::abs(int(report[7 + sample * 3]) - 128));
+                maximum = (std::max)(maximum, std::abs(int(report[8 + sample * 3]) - 128));
+            }
+        }
+        return maximum;
+    };
+    const int atHundred = peak(100, false);
+    assert(atHundred > 0 && atHundred <= 112);
+    const int atHalf = peak(50, false);
+    assert(atHalf > 0 && atHalf < atHundred);
+    const int atOneFifty = peak(150, false);
+    assert(atOneFifty > atHundred && atOneFifty <= 127);
+    const int atTwoHundred = peak(200, false);
+    assert(atTwoHundred == 127);
+    assert(peak(200, true) == atTwoHundred);
+    assert(peak(201, true) == atTwoHundred);
+    assert(peak(150, true) == atOneFifty);
+    assert(peak(0, true) == 0);
+}
+
+void testPowerCycleRetiresTheFailedWriterWithoutReplay() {
+    using namespace asb::dualsense;
+    using namespace asb::flydigi;
+    auto* transport = new FakeApex6Transport();
+    Apex5Device device{TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    const auto waitUntil = [](auto done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(done());
+    };
+    FeedbackRouter router;
+    auto writer = std::make_unique<Apex6HapticBridge>(device, asb::haptics::HapticConfig{}, true);
+    assert(writer->start(error));
+    const auto sink = [&writer](const DualSenseFeedback& feedback) { writer->handle(feedback); };
+    router.attach(sink);
+    DualSenseFeedback rumble{};
+    rumble.enableBits1 = 0x01;
+    rumble.rumbleLeft = 170;
+    router.route(rumble);
+    waitUntil([&] { return writer->stats().gripRumbleFrames > 0; });
+
+    transport->disconnected = true;
+    waitUntil([&] { return writer->failed(); });
+    router.detach();
+    writer.reset();
+    DualSenseFeedback trigger{};
+    trigger.enableBits1 = 0x04;
+    trigger.rightTriggerEffect = {0x26, 0xFF, 3, 0, 0, 0, 0, 0, 0, 90, 0};
+    router.route(trigger);
+    router.route(rumble);
+
+    transport->disconnected = false;
+    writer = std::make_unique<Apex6HapticBridge>(device, asb::haptics::HapticConfig{}, true);
+    assert(writer->start(error));
+    router.attach(sink, false);
+    assert(writer->stats().triggerActiveUpdates == 0);
+    assert(writer->stats().gripRumbleFrames == 0);
+    router.route(rumble);
+    waitUntil([&] { return writer->stats().gripRumbleFrames > 0; });
+    router.detach();
+    assert(writer->stop(error));
+}
+
 int main() {
     using namespace asb::dualsense;
     using namespace asb::flydigi;
 
+    testLiveGripStrengthAndMute();
+    testLiveTriggerEffectsOffKeepsGrips();
     testApex6SampleRateIsSanitised();
     testApex6TwoKilohertzNativePcm();
     testApex6TwoKilohertzUpsamplesNarrowBlocks();
@@ -2122,7 +2503,9 @@ int main() {
     testShapingHelpers();
     testShapingBridge();
     testTriggerReleaseSendsExplicitZeroFrames();
+    testRepeatedTriggerOffStillClearsEffect();
     testIdleSkipsFramesAndWakesImmediately();
+    testIdleKeepalivesLeaveMotorChannelsOff();
     testNativeTriggerEffects();
     testPcmGainCurve();
     testApex6EnvelopeThresholdPolicy();
@@ -2143,6 +2526,7 @@ int main() {
     testRhythmTrainFollowsTheSceneCadence();
     testMachineAndGallopingDecodeToRhythm();
     testLowFrequencyVibrationIsAPulseTrain();
+    testZonedPulseTrainKeepsItsCadenceNearEdges();
     testVibrationStartPlaysADetent();
     testDiagnosticEffectsDecodeAsNativeEffects();
     testDiagnosticSweepPosition();
@@ -2165,6 +2549,13 @@ int main() {
     testStrength(50, 0.12, 1000, 150, true);
     testStrength(0, 0.12, 10028, 200);
     testStrength(100, 0.12, 32767, 200);
+    testStrength(150, 0.0, 10028);
+    testStrength(200, 0.0, 30000);
+    testStrength(200, 0.0, 1000, 150, true);
+    testExtendedGripStrengthCurve();
+    testExtendedTriggerStrengthCurve();
+    testExtendedGripStrengthOnRumble();
+    testPowerCycleRetiresTheFailedWriterWithoutReplay();
 
     auto* transport = new FakeApex6Transport();
     Apex5Device device{TransportPtr(transport)};

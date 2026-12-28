@@ -31,9 +31,8 @@ namespace ApexSenseBridgeTray.Services
 
     public class UpdateCheckerService
     {
-        private const string GitHubApiLatestRelease = "https://api.github.com/repos/ReynArts/ApexSenseBridge/releases/latest";
-        private const string GitHubReleasesPage = "https://github.com/ReynArts/ApexSenseBridge/releases";
-        private const string RelayLatestRelease = "https://asb-reports.reynarts.workers.dev/v1/latest";
+        private const string GitHubApiLatestRelease = "https://api.github.com/repos/Zey0829/ApexSenseBridge-Pulse/releases/latest";
+        private const string GitHubReleasesPage = "https://github.com/Zey0829/ApexSenseBridge-Pulse/releases";
 
         private readonly TraySettings settings;
 
@@ -52,27 +51,6 @@ namespace ApexSenseBridgeTray.Services
 
         private async Task<HttpResponseMessage> RequestLatestAsync(HttpClient client)
         {
-            if (settings != null && settings.SendVersionStats)
-            {
-                try
-                {
-                    using (CancellationTokenSource timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
-                    using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, RelayLatestRelease))
-                    {
-                        request.Headers.Add("X-ASB-Client", "tray/" + GetCurrentVersion());
-                        request.Headers.Add("X-ASB-Install", settings.EnsureInstallId());
-                        HttpResponseMessage relayed = await client.SendAsync(request, timeout.Token);
-                        if (relayed.IsSuccessStatusCode)
-                        {
-                            return relayed;
-                        }
-                        relayed.Dispose();
-                    }
-                }
-                catch
-                {
-                }
-            }
             return await client.GetAsync(GitHubApiLatestRelease);
         }
 
@@ -89,7 +67,7 @@ namespace ApexSenseBridgeTray.Services
             catch
             {
             }
-            return "1.2.1";
+            return "1.3.0";
         }
 
         public async Task<UpdateInfo> CheckForUpdatesAsync(bool silent)
@@ -489,7 +467,8 @@ namespace ApexSenseBridgeTray.Services
                         tempPath,
                         info.LatestVersion,
                         Assembly.GetExecutingAssembly().Location,
-                        out verificationError))
+                        out verificationError,
+                        ReleaseSecurity.IsPulseSetupDownloadUrl(info.InstallerUrl)))
                     {
                         ProcessStartInfo psi = new ProcessStartInfo(tempPath);
                         psi.UseShellExecute = true;
@@ -536,8 +515,10 @@ namespace ApexSenseBridgeTray.Services
             {
                 Version latest;
                 Version current;
+                string latestNormalized = UpdateLaunchPolicy.NormalizeVersion(latestStr);
+                string currentNormalized = UpdateLaunchPolicy.NormalizeVersion(currentStr);
 
-                if (Version.TryParse(latestStr, out latest) && Version.TryParse(currentStr, out current))
+                if (Version.TryParse(latestNormalized, out latest) && Version.TryParse(currentNormalized, out current))
                 {
                     return latest > current;
                 }

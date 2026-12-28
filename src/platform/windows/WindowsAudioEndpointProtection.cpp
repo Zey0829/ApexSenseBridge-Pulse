@@ -3,6 +3,7 @@
 
 #include <devicetopology.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <mmreg.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
@@ -234,11 +235,40 @@ constexpr std::array<ERole, 3> kRoles{
     eConsole, eMultimedia, eCommunications,
 };
 
+void configureHapticEndpoint(IMMDevice* endpoint) {
+    constexpr ULONG kQuadSpeakerMask = 0x33;
+    ComPtr<IPropertyStore> properties;
+    if (SUCCEEDED(endpoint->OpenPropertyStore(STGM_READWRITE, &properties))) {
+        bool changed = false;
+        for (const auto& key : {PKEY_AudioEndpoint_PhysicalSpeakers,
+                                PKEY_AudioEndpoint_FullRangeSpeakers}) {
+            PROPVARIANT current;
+            PropVariantInit(&current);
+            const bool configured = SUCCEEDED(properties->GetValue(key, &current)) &&
+                                    current.vt == VT_UI4 && current.ulVal == kQuadSpeakerMask;
+            PropVariantClear(&current);
+            if (configured) continue;
+            PROPVARIANT quad;
+            PropVariantInit(&quad);
+            quad.vt = VT_UI4;
+            quad.ulVal = kQuadSpeakerMask;
+            changed = SUCCEEDED(properties->SetValue(key, quad)) || changed;
+        }
+        if (changed) (void)properties->Commit();
+    }
+    ComPtr<IAudioEndpointVolume> volume;
+    if (FAILED(endpoint->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER,
+        nullptr, reinterpret_cast<void**>(volume.GetAddressOf())))) return;
+    (void)volume->SetMute(FALSE, nullptr);
+    (void)volume->SetMasterVolumeLevelScalar(1.0f, nullptr);
+}
+
 HapticAudioFormat inspectHapticAudioFormat(
     IMMDeviceEnumerator* enumerator, const std::wstring& endpointId) {
     HapticAudioFormat format{HapticAudioFormatStatus::Unknown};
     ComPtr<IMMDevice> endpoint;
     if (FAILED(enumerator->GetDevice(endpointId.c_str(), &endpoint))) return format;
+    configureHapticEndpoint(endpoint.Get());
     ComPtr<IPropertyStore> properties;
     if (SUCCEEDED(endpoint->OpenPropertyStore(STGM_READ, &properties))) {
         PROPVARIANT value;
@@ -276,6 +306,7 @@ struct VirtualDualSenseAudioEndpointProtection::Impl {
     std::size_t restoredRoles = 0;
     bool captured = false;
     HapticAudioFormat hapticFormat{};
+    std::wstring virtualEndpointId;
 };
 
 VirtualDualSenseAudioEndpointProtection::VirtualDualSenseAudioEndpointProtection()
@@ -288,6 +319,7 @@ bool VirtualDualSenseAudioEndpointProtection::capture(std::string& error) noexce
     impl_->status = AudioDefaultProtectionStatus::NotCaptured;
     impl_->activeEndpointIds.clear();
     impl_->defaultEndpointIds = {};
+    impl_->virtualEndpointId.clear();
     error.clear();
 
     try {
@@ -418,6 +450,14 @@ bool VirtualDualSenseAudioEndpointProtection::protectAfterVirtualDualSenseStart(
             if (!candidates.empty() && !candidateObservedAt) {
                 candidateObservedAt = now;
             }
+            if (candidates.size() == 1 && impl_->virtualEndpointId.empty()) {
+                for (const auto& endpoint : endpoints) {
+                    if (candidates.contains(normalized(endpoint.id))) {
+                        impl_->virtualEndpointId = endpoint.id;
+                        break;
+                    }
+                }
+            }
 
             bool redirected = false;
             if (!candidates.empty()) {
@@ -495,6 +535,10 @@ AudioDefaultProtectionStatus VirtualDualSenseAudioEndpointProtection::status() c
 }
 std::size_t VirtualDualSenseAudioEndpointProtection::restoredRoles() const noexcept {
     return impl_->restoredRoles;
+}
+
+std::wstring VirtualDualSenseAudioEndpointProtection::virtualRenderEndpointId() const {
+    return impl_->virtualEndpointId;
 }
 
 HapticAudioFormat VirtualDualSenseAudioEndpointProtection::hapticFormat() const noexcept {

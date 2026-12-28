@@ -20,16 +20,18 @@ std::int16_t signedLittleEndian(std::span<const std::uint8_t> report,
 }
 
 std::int16_t scaleAccelerometer(std::int16_t value) noexcept {
-    // The APEX 5 reports approximately 4096 raw units per g. The virtual
-    // DualSense calibration advertises 10000 raw units per g, so preserve
-    // physical acceleration by applying the exact 10000/4096 ratio.
-    constexpr std::int32_t kNumerator = 625;
-    constexpr std::int32_t kDenominator = 256;
-    const auto scaled = static_cast<std::int32_t>(value) * kNumerator /
-                        kDenominator;
+    constexpr std::int32_t kApex5CountsPerG = 4096;
+    const auto scaled = static_cast<std::int32_t>(value) *
+                        dualsense::kAccelCountsPerG / kApex5CountsPerG;
     return static_cast<std::int16_t>((std::clamp)(
         scaled,
         static_cast<std::int32_t>((std::numeric_limits<std::int16_t>::min)()),
+        static_cast<std::int32_t>((std::numeric_limits<std::int16_t>::max)())));
+}
+
+std::int16_t negated(std::int16_t value) noexcept {
+    return static_cast<std::int16_t>((std::min)(
+        -static_cast<std::int32_t>(value),
         static_cast<std::int32_t>((std::numeric_limits<std::int16_t>::max)())));
 }
 
@@ -73,11 +75,11 @@ decodeApex5InputReport(std::span<const std::uint8_t> report,
     auto state = platform::mapXInputState(snapshot);
     if (report[15] & 0x08) state.buttons |= dualsense::button::kPs;
     state.gyroX = signedLittleEndian(report, 18);
-    state.gyroY = signedLittleEndian(report, 20);
-    state.gyroZ = signedLittleEndian(report, 22);
+    state.gyroY = signedLittleEndian(report, 22);
+    state.gyroZ = negated(signedLittleEndian(report, 20));
     state.accelX = scaleAccelerometer(signedLittleEndian(report, 24));
-    state.accelY = scaleAccelerometer(signedLittleEndian(report, 26));
-    state.accelZ = scaleAccelerometer(signedLittleEndian(report, 28));
+    state.accelY = scaleAccelerometer(signedLittleEndian(report, 28));
+    state.accelZ = negated(scaleAccelerometer(signedLittleEndian(report, 26)));
     state.batteryPercent = batteryPercent;
     state.chargeState = chargeState;
     return state;

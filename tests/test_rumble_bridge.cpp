@@ -274,9 +274,70 @@ void testThresholdAndTriggerIndependence() {
     }
 }
 
+void testLiveRumbleStrength() {
+    using namespace asb::dualsense;
+    auto* transport = new FakeTransport();
+    asb::flydigi::Apex5Device device{asb::flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    RumbleBridge rumble(device, {}, 100);
+    DualSenseFeedback feedback{};
+    feedback.enableBits1 = 0x01;
+    feedback.rumbleLeft = 100;
+    feedback.rumbleRight = 200;
+    rumble.handle(feedback);
+    assert(transport->writes.back()[5] == 100 && transport->writes.back()[6] == 200);
+    rumble.setStrengthPercent(50);
+    assert(transport->writes.back()[5] == 50 && transport->writes.back()[6] == 100);
+    const auto writes = transport->writes.size();
+    rumble.setStrengthPercent(50);
+    assert(transport->writes.size() == writes);
+    rumble.setStrengthPercent(0);
+    assert(transport->writes.back()[5] == 0 && transport->writes.back()[6] == 0);
+    rumble.setStrengthPercent(100);
+    assert(transport->writes.back()[5] == 100 && transport->writes.back()[6] == 200);
+    rumble.setStrengthPercent(1000);
+    assert(transport->writes.back()[5] == scaleRumbleStrength(100, 200));
+}
+
+void testWaveformFramesDoNotReachRumble() {
+    using namespace asb::dualsense;
+    auto* transport = new FakeTransport();
+    asb::flydigi::Apex5Device device{asb::flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    RumbleBridge rumble(device, {}, 100);
+    DualSenseFeedback audio{};
+    audio.kind = FeedbackKind::AudioHaptics;
+    audio.leftEnergy = audio.rightEnergy = 10000;
+    audio.leftPeak = audio.rightPeak = 20000;
+    audio.leftTransient = audio.rightTransient = 8000;
+    rumble.handle(audio);
+    const auto writes = transport->writes.size();
+    const auto before = rumble.stats();
+    assert(before.audioFrames == 1 && before.lastLowFrequency > 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    for (const auto kind : {FeedbackKind::AudioHapticWaveform, FeedbackKind::AudioHapticWaveform2k}) {
+        DualSenseFeedback waveform{};
+        waveform.kind = kind;
+        waveform.enableBits1 = 0x01;
+        waveform.rumbleLeft = waveform.rumbleRight = 255;
+        rumble.handle(waveform);
+    }
+    const auto after = rumble.stats();
+    assert(transport->writes.size() == writes);
+    assert(after.audioFrames == before.audioFrames);
+    assert(after.audioTimeouts == before.audioTimeouts);
+    assert(after.deduplicated == before.deduplicated);
+    rumble.poll();
+    assert(rumble.stats().audioTimeouts == before.audioTimeouts + 1);
+}
+
 int main() {
     testRumbleGain();
+    testWaveformFramesDoNotReachRumble();
     testThresholdAndTriggerIndependence();
+    testLiveRumbleStrength();
     using namespace asb::dualsense;
 
     auto* transport = new FakeTransport();

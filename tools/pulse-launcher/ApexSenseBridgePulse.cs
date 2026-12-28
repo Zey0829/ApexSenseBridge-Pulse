@@ -15,16 +15,16 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyDescription("One-click launcher and automatic route setup for ApexSenseBridge Pulse")]
 [assembly: System.Reflection.AssemblyProduct("ApexSenseBridge Pulse")]
 [assembly: System.Reflection.AssemblyCompany("ApexSenseBridge contributors")]
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.2.1-pulse")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0-pulse")]
 
 namespace ApexSenseBridgePulse
 {
     internal static class Program
     {
         private const string ProductName = "ApexSenseBridge Pulse";
-        private const string ReleaseLabel = "1.2.1-pulse";
+        private const string ReleaseLabel = "1.3.0-pulse";
         private const string OfficialServiceName = "Flydigi Space Station Service";
         private const string ScheduledTaskName = "ApexSenseBridgePulse-OfficialService";
         private const string UsbipVersion = "0.9.8.0";
@@ -38,6 +38,16 @@ namespace ApexSenseBridgePulse
         {
             MaxJsonLength = int.MaxValue,
             RecursionLimit = 100
+        };
+
+        private static readonly string[] DefaultTelemetryExecutables = new[]
+        {
+            "ForzaHorizon4.exe",
+            "ForzaHorizon5.exe",
+            "ForzaHorizon6.exe",
+            "forza_gaming.desktop.x64_release_final.exe",
+            "forza_steamworks_release_final.exe",
+            "ForzaMotorsport7.exe"
         };
 
         private static string BaseDir
@@ -467,13 +477,6 @@ namespace ApexSenseBridgePulse
                 var routes = LoadRoutesConfig();
                 var officialTable = LoadOfficialTable();
                 var asbGames = LoadAsbGames();
-                var autoExcluded = ComputeAutoExclusions(routes, officialTable, asbGames);
-
-                Dictionary<string, object> state = LoadDictionary(StatePath);
-                bool firstRun = state == null || !GetBool(state, "configured", false) || !File.Exists(SettingsPath);
-                if (state == null) state = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                List<string> previousAuto = GetStringList(state, "auto_excluded");
-                if (previousAuto == null) previousAuto = new List<string>();
 
                 Dictionary<string, object> settings = null;
                 bool settingsFileExisted = File.Exists(SettingsPath);
@@ -490,6 +493,36 @@ namespace ApexSenseBridgePulse
                 {
                     settings = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                 }
+
+                bool telemetryEnabled = GetBool(routes, "telemetry_enabled", true);
+                List<string> rawTelemetry = GetStringList(routes, "telemetry_executables");
+                if (rawTelemetry == null) rawTelemetry = new List<string>(DefaultTelemetryExecutables);
+                var forceCommunityKeys = GetForceCommunityExeKeys(routes, officialTable, asbGames);
+                List<string> telemetryExecutables = NormalizeTelemetryExecutables(rawTelemetry, forceCommunityKeys);
+                int telemetryUdpPort = Math.Max(1, Math.Min(65535, GetInt(routes, "telemetry_udp_port", 5301)));
+                int telemetryRedlinePercent = Math.Max(0, Math.Min(100, GetInt(routes, "telemetry_redline_percent", 92)));
+                int telemetryRedlineReleasePercent = Math.Max(0, Math.Min(100, GetInt(routes, "telemetry_redline_release_percent", 85)));
+                int telemetryTopGear = Math.Max(0, Math.Min(12, GetInt(routes, "telemetry_top_gear", 0)));
+
+                object existingTelemetryRouting;
+                bool pulseTelemetryRouting = TryGetValue(settings, "PulseTelemetryRouting", out existingTelemetryRouting)
+                    ? GetBool(settings, "PulseTelemetryRouting", telemetryEnabled)
+                    : telemetryEnabled;
+                var telemetryExeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string exe in telemetryExecutables)
+                {
+                    string key = ExeKey(exe);
+                    if (key.Length > 0) telemetryExeKeys.Add(key);
+                }
+                bool telemetryActive = telemetryEnabled && pulseTelemetryRouting;
+                List<string> telemetryExclusions;
+                var autoExcluded = ComputeAutoExclusions(routes, officialTable, asbGames, telemetryExeKeys, telemetryActive, out telemetryExclusions);
+
+                Dictionary<string, object> state = LoadDictionary(StatePath);
+                bool firstRun = state == null || !GetBool(state, "configured", false) || !File.Exists(SettingsPath);
+                if (state == null) state = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                List<string> previousAuto = GetStringList(state, "auto_excluded");
+                if (previousAuto == null) previousAuto = new List<string>();
 
                 string beforeJson = Serializer.Serialize(settings);
 
@@ -511,6 +544,7 @@ namespace ApexSenseBridgePulse
                 settings["AudioAssist"] = audioAssist;
                 settings["AutoDetectGames"] = autoDetect;
                 settings["PulseAutoRouting"] = pulseAutoRouting;
+                settings["PulseTelemetryRouting"] = pulseTelemetryRouting;
                 if (firstRun || !settings.ContainsKey("TriggerOnAdaptiveTriggers")) settings["TriggerOnAdaptiveTriggers"] = true;
                 if (firstRun || !settings.ContainsKey("TriggerOnHapticFeedback")) settings["TriggerOnHapticFeedback"] = true;
                 if (firstRun || !settings.ContainsKey("EnableRumble")) settings["EnableRumble"] = true;
@@ -552,6 +586,7 @@ namespace ApexSenseBridgePulse
                         ", pulseAutoRouting=" + pulseAutoRouting.ToString() +
                         ", autoExcluded=" + autoExcluded.Count.ToString(CultureInfo.InvariantCulture) +
                         ", totalExcluded=" + merged.Count.ToString(CultureInfo.InvariantCulture) +
+                        ", telemetry=" + telemetryExecutables.Count.ToString(CultureInfo.InvariantCulture) +
                         (backupPath.Length > 0 ? ", backup=" + backupPath : string.Empty) + ")");
                 }
                 else
@@ -564,6 +599,16 @@ namespace ApexSenseBridgePulse
                 state["version"] = ReleaseLabel;
                 state["auto_excluded"] = newPreviousAuto.ToArray();
                 state["official_table_found"] = officialTable != null;
+                state["telemetry"] = new Dictionary<string, object>
+                {
+                    { "enabled", telemetryEnabled },
+                    { "executables", telemetryExecutables.ToArray() },
+                    { "udp_port", telemetryUdpPort },
+                    { "redline_percent", telemetryRedlinePercent },
+                    { "redline_release_percent", telemetryRedlineReleasePercent },
+                    { "top_gear", telemetryTopGear },
+                    { "exclusions", telemetryExclusions.ToArray() }
+                };
                 state["last_configured_utc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 if (!state.ContainsKey("first_configured_utc"))
                 {
@@ -692,19 +737,153 @@ namespace ApexSenseBridgePulse
             return result;
         }
 
+        private static HashSet<string> GetForceCommunityExeKeys(Dictionary<string, object> routes, object officialTableObj, List<Dictionary<string, object>> asbGames = null)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var forcedCommunity = GetStringList(routes, "force_community_executables");
+            if (forcedCommunity == null) return keys;
+            foreach (string item in forcedCommunity)
+            {
+                if (string.IsNullOrWhiteSpace(item)) continue;
+                string trimmed = item.Trim();
+                string key = ExeKey(trimmed);
+                if (key.Length > 0) keys.Add(key);
+                string title = Normalize(TrimCleanName(trimmed));
+                if (title.Length > 0) titles.Add(title);
+            }
+
+            var officialTable = officialTableObj as object[];
+            if (officialTable != null)
+            {
+                foreach (object entryObj in officialTable)
+                {
+                    var entry = entryObj as Dictionary<string, object>;
+                    if (entry == null) continue;
+                    var exes = GetOfficialExeNames(entry);
+                    if (exes.Count == 0) continue;
+                    string cleanName = TrimCleanName(GetString(entry, "EnGameName", string.Empty));
+                    string cleanNative = TrimCleanName(GetString(entry, "GameName", string.Empty));
+                    bool matched = (cleanName.Length > 0 && titles.Contains(Normalize(cleanName)))
+                        || (cleanNative.Length > 0 && titles.Contains(Normalize(cleanNative)));
+                    if (!matched)
+                    {
+                        foreach (string exe in exes)
+                        {
+                            if (keys.Contains(ExeKey(exe))) { matched = true; break; }
+                        }
+                    }
+                    if (!matched) continue;
+                    foreach (string exe in exes)
+                    {
+                        string key = ExeKey(exe);
+                        if (key.Length > 0) keys.Add(key);
+                    }
+                }
+            }
+
+            if (asbGames != null)
+            {
+                foreach (var game in asbGames)
+                {
+                    string title = GetString(game, "title", string.Empty);
+                    string normalized = GetString(game, "normalized", string.Empty);
+                    var exes = new List<string>();
+                    object exeListObj;
+                    if (TryGetValue(game, "executables", out exeListObj))
+                    {
+                        exes = ToStringList(exeListObj);
+                    }
+                    bool matched = (title.Length > 0 && titles.Contains(Normalize(title)))
+                        || (normalized.Length > 0 && titles.Contains(Normalize(normalized)));
+                    if (!matched)
+                    {
+                        foreach (string exe in exes)
+                        {
+                            if (keys.Contains(ExeKey(exe))) { matched = true; break; }
+                        }
+                    }
+                    if (!matched) continue;
+                    foreach (string exe in exes)
+                    {
+                        string key = ExeKey(exe);
+                        if (key.Length > 0) keys.Add(key);
+                    }
+                    if (normalized.Length > 0) keys.Add(ExeKey(normalized));
+                    else if (title.Length > 0) keys.Add(ExeKey(title));
+                }
+            }
+            return keys;
+        }
+
+        private static List<string> NormalizeTelemetryExecutables(
+            List<string> rawExecutables,
+            HashSet<string> forceCommunityKeys)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (rawExecutables == null) return result;
+            foreach (string raw in rawExecutables)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string name = raw.Trim().Trim('"').Trim();
+                try
+                {
+                    if (name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0) name = Path.GetFileName(name);
+                }
+                catch { }
+                name = name.Trim().Trim('"').Trim();
+                if (name.Length == 0) continue;
+                if (forceCommunityKeys != null && forceCommunityKeys.Contains(ExeKey(name))) continue;
+                if (seen.Add(name)) result.Add(name);
+            }
+            return result;
+        }
+
+        private static void AddOfficialEntryAliases(
+            HashSet<string> set,
+            Dictionary<string, object> entry,
+            List<string> exes,
+            string gameName,
+            string nativeName,
+            List<Dictionary<string, object>> asbGames)
+        {
+            foreach (string exe in exes) AddExeVariants(set, exe);
+            AddTitleVariants(set, gameName);
+            AddTitleVariants(set, nativeName);
+
+            var matchedGames = MatchAsbGames(entry, exes, asbGames);
+            foreach (var game in matchedGames)
+            {
+                AddTitleVariants(set, GetString(game, "title", string.Empty));
+                AddTitleVariants(set, GetString(game, "normalized", string.Empty));
+                object exeListObj;
+                if (TryGetValue(game, "executables", out exeListObj))
+                {
+                    foreach (string exe in ToStringList(exeListObj)) AddExeVariants(set, exe);
+                }
+                object steamIdObj;
+                if (TryGetValue(game, "steamAppId", out steamIdObj))
+                {
+                    string steamId = ScalarToString(steamIdObj);
+                    if (steamId.Length > 0 && steamId != "0") set.Add(steamId);
+                }
+            }
+        }
+
         private static List<string> ComputeAutoExclusions(
             Dictionary<string, object> routes,
             object officialTableObj,
-            List<Dictionary<string, object>> asbGames)
+            List<Dictionary<string, object>> asbGames,
+            HashSet<string> telemetryExeKeys,
+            bool telemetryActive,
+            out List<string> telemetryExclusions)
         {
+            if (telemetryExeKeys == null) telemetryExeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var exclusions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var forcedPassthrough = GetStringList(routes, "forced_passthrough_executables");
-            if (forcedPassthrough != null)
-            {
-                foreach (string exe in forcedPassthrough) AddExeVariants(exclusions, exe);
-            }
-
-            var forceCommunityExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var telemetrySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var forcedOfficial = GetStringList(routes, "forced_official_executables");
+            var forceCommunityExes = GetForceCommunityExeKeys(routes, officialTableObj, asbGames);
             var forceCommunityTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var forcedCommunity = GetStringList(routes, "force_community_executables");
             if (forcedCommunity != null)
@@ -713,9 +892,20 @@ namespace ApexSenseBridgePulse
                 {
                     if (string.IsNullOrWhiteSpace(item)) continue;
                     string trimmed = item.Trim();
-                    forceCommunityExes.Add(ExeKey(trimmed));
-                    forceCommunityTitles.Add(Normalize(TrimCleanName(trimmed)));
+                    string title = Normalize(TrimCleanName(trimmed));
+                    if (title.Length > 0) forceCommunityTitles.Add(title);
                 }
+            }
+            foreach (string telemetryKey in telemetryExeKeys)
+            {
+                if (forceCommunityExes.Contains(telemetryKey)) continue;
+                AddExeVariants(telemetrySet, telemetryKey);
+                if (!telemetryActive) AddExeVariants(exclusions, telemetryKey);
+            }
+            var forcedPassthrough = GetStringList(routes, "forced_passthrough_executables");
+            if (forcedPassthrough != null)
+            {
+                foreach (string exe in forcedPassthrough) AddExeVariants(exclusions, exe);
             }
 
             var keywords = GetStringList(routes, "racing_name_keywords");
@@ -725,7 +915,6 @@ namespace ApexSenseBridgePulse
                 if (string.IsNullOrWhiteSpace(keywords[i])) keywords.RemoveAt(i);
             }
 
-            var forcedOfficial = GetStringList(routes, "forced_official_executables");
             var forcedOfficialExeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (forcedOfficial != null)
             {
@@ -757,6 +946,32 @@ namespace ApexSenseBridgePulse
 
                     string gameName = GetString(entry, "EnGameName", string.Empty);
                     string nativeName = GetString(entry, "GameName", string.Empty);
+                    string cleanName = TrimCleanName(gameName);
+                    string cleanNative = TrimCleanName(nativeName);
+                    bool forceCommunity = false;
+                    foreach (string exe in exes)
+                    {
+                        if (forceCommunityExes.Contains(ExeKey(exe))) { forceCommunity = true; break; }
+                    }
+                    if (!forceCommunity && cleanName.Length > 0 && forceCommunityTitles.Contains(Normalize(cleanName))) forceCommunity = true;
+                    if (!forceCommunity && cleanNative.Length > 0 && forceCommunityTitles.Contains(Normalize(cleanNative))) forceCommunity = true;
+                    if (forceCommunity) continue;
+
+                    bool isTelemetryExe = false;
+                    foreach (string exe in exes)
+                    {
+                        if (telemetryExeKeys.Contains(ExeKey(exe))) { isTelemetryExe = true; break; }
+                    }
+                    if (isTelemetryExe)
+                    {
+                        AddOfficialEntryAliases(telemetrySet, entry, exes, gameName, nativeName, asbGames);
+                        if (!telemetryActive)
+                        {
+                            AddOfficialEntryAliases(exclusions, entry, exes, gameName, nativeName, asbGames);
+                        }
+                        continue;
+                    }
+
                     string searchText = (gameName + " " + nativeName + " " + string.Join(" ", exes.ToArray())).ToLowerInvariant();
                     bool isRacing = false;
                     foreach (string keyword in keywords)
@@ -774,51 +989,90 @@ namespace ApexSenseBridgePulse
                     }
                     if (!isRacing && !isForcedOfficial) continue;
 
-                    string cleanName = TrimCleanName(gameName);
-                    string cleanNative = TrimCleanName(nativeName);
-                    bool forceCommunity = false;
-                    foreach (string exe in exes)
-                    {
-                        if (forceCommunityExes.Contains(ExeKey(exe))) { forceCommunity = true; break; }
-                    }
-                    if (!forceCommunity && cleanName.Length > 0 && forceCommunityTitles.Contains(Normalize(cleanName))) forceCommunity = true;
-                    if (!forceCommunity && cleanNative.Length > 0 && forceCommunityTitles.Contains(Normalize(cleanNative))) forceCommunity = true;
-                    if (forceCommunity) continue;
-
-                    foreach (string exe in exes) AddExeVariants(exclusions, exe);
-                    AddTitleVariants(exclusions, gameName);
-                    AddTitleVariants(exclusions, nativeName);
-
-                    var matchedGames = MatchAsbGames(entry, exes, asbGames);
-                    foreach (var game in matchedGames)
-                    {
-                        AddTitleVariants(exclusions, GetString(game, "title", string.Empty));
-                        AddTitleVariants(exclusions, GetString(game, "normalized", string.Empty));
-                        object exeListObj;
-                        if (TryGetValue(game, "executables", out exeListObj))
-                        {
-                            foreach (string exe in ToStringList(exeListObj)) AddExeVariants(exclusions, exe);
-                        }
-                        object steamIdObj;
-                        if (TryGetValue(game, "steamAppId", out steamIdObj))
-                        {
-                            string steamId = ScalarToString(steamIdObj);
-                            if (steamId.Length > 0 && steamId != "0") exclusions.Add(steamId);
-                        }
-                    }
+                    AddOfficialEntryAliases(exclusions, entry, exes, gameName, nativeName, asbGames);
                 }
 
                 if (forcedOfficial != null)
                 {
                     foreach (string exe in forcedOfficial)
                     {
-                        if (officialExeKeysInTable.Contains(ExeKey(exe))) AddExeVariants(exclusions, exe);
+                        string key = ExeKey(exe);
+                        if (key.Length == 0) continue;
+                        if (forceCommunityExes.Contains(key)) continue;
+                        if (!officialExeKeysInTable.Contains(key)) continue;
+                        if (telemetryExeKeys.Contains(key))
+                        {
+                            AddExeVariants(telemetrySet, exe);
+                            if (!telemetryActive) AddExeVariants(exclusions, exe);
+                            continue;
+                        }
+                        AddExeVariants(exclusions, exe);
+                    }
+                }
+            }
+
+            if (asbGames != null)
+            {
+                foreach (string telemetryKey in telemetryExeKeys)
+                {
+                    if (forceCommunityExes.Contains(telemetryKey)) continue;
+                    string keyNorm = Normalize(telemetryKey);
+                    foreach (var game in asbGames)
+                    {
+                        string title = GetString(game, "title", string.Empty);
+                        string normalized = GetString(game, "normalized", string.Empty);
+                        var gameExes = new List<string>();
+                        object exeListObj;
+                        if (TryGetValue(game, "executables", out exeListObj))
+                        {
+                            gameExes = ToStringList(exeListObj);
+                        }
+                        bool hit = (keyNorm.Length > 0 && Normalize(normalized) == keyNorm)
+                            || (keyNorm.Length > 0 && Normalize(title) == keyNorm);
+                        if (!hit)
+                        {
+                            foreach (string exe in gameExes)
+                            {
+                                if (string.Equals(ExeKey(exe), telemetryKey, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
+                            }
+                        }
+                        if (!hit) continue;
+                        if (forceCommunityTitles.Contains(Normalize(title)) || forceCommunityTitles.Contains(Normalize(normalized))) continue;
+                        bool forcedGame = false;
+                        foreach (string exe in gameExes)
+                        {
+                            if (forceCommunityExes.Contains(ExeKey(exe))) { forcedGame = true; break; }
+                        }
+                        if (forcedGame) continue;
+
+                        AddTitleVariants(telemetrySet, title);
+                        AddTitleVariants(telemetrySet, normalized);
+                        foreach (string exe in gameExes) AddExeVariants(telemetrySet, exe);
+                        object steamIdObj;
+                        if (TryGetValue(game, "steamAppId", out steamIdObj))
+                        {
+                            string steamId = ScalarToString(steamIdObj);
+                            if (steamId.Length > 0 && steamId != "0") telemetrySet.Add(steamId);
+                        }
+                        if (!telemetryActive)
+                        {
+                            AddTitleVariants(exclusions, title);
+                            AddTitleVariants(exclusions, normalized);
+                            foreach (string exe in gameExes) AddExeVariants(exclusions, exe);
+                            if (TryGetValue(game, "steamAppId", out steamIdObj))
+                            {
+                                string steamId = ScalarToString(steamIdObj);
+                                if (steamId.Length > 0 && steamId != "0") exclusions.Add(steamId);
+                            }
+                        }
                     }
                 }
             }
 
             var sorted = new List<string>(exclusions);
             sorted.Sort(StringComparer.OrdinalIgnoreCase);
+            telemetryExclusions = new List<string>(telemetrySet);
+            telemetryExclusions.Sort(StringComparer.OrdinalIgnoreCase);
             return sorted;
         }
 
@@ -1033,6 +1287,20 @@ namespace ApexSenseBridgePulse
             if (value is bool) return (bool)value;
             bool parsed;
             if (bool.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out parsed)) return parsed;
+            return fallback;
+        }
+
+        private static int GetInt(Dictionary<string, object> dict, string key, int fallback)
+        {
+            object value;
+            if (!TryGetValue(dict, key, out value) || value == null) return fallback;
+            if (value is int) return (int)value;
+            if (value is long) return (int)(long)value;
+            if (value is decimal) return (int)(decimal)value;
+            if (value is double) return (int)(double)value;
+            int parsed;
+            if (int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) return parsed;
             return fallback;
         }
 

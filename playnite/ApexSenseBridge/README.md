@@ -62,7 +62,7 @@ Station reste influente. Commencer par une augmentation modérée et relancer
 la session pour appliquer le réglage. Aucun gain automatique ou par jeu n'est
 ajouté.
 
-Le projet cible .NET Framework 4.6.2 et Playnite SDK 6.16. Depuis la racine du dépôt :
+Le projet cible .NET Framework 4.8.1 et Playnite SDK 6.16. Depuis la racine du dépôt :
 
 ```powershell
 .\scripts\build-playnite-extension.ps1

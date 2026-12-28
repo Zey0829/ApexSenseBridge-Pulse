@@ -440,7 +440,8 @@ public:
             return false;
         }
         const auto input = buildViiperInput(
-            state, options_.captureAudioHapticsWaveform);
+            state, options_.captureAudioHapticsWaveform,
+            options_.captureAudioHapticsWaveform2k);
         std::lock_guard lock(inputWriteMutex_);
         const auto updateStartedAt = std::chrono::steady_clock::now();
         if (!sendAll(toSocket(socketValue), input.data(), input.size())) {
@@ -532,7 +533,7 @@ private:
         }
         if (!regularFileExists(viiperPath)) {
             error = "Patched viiper.exe was not found at: " + viiperPath.string() +
-                    ". Place v0.7.0-asb4 beside ApexSenseBridge.exe or pass --viiper PATH.";
+                    ". Place v0.9.0-asb3 beside ApexSenseBridge.exe or pass --viiper PATH.";
             return false;
         }
         if (!spawnServer(viiperPath, error)) {
@@ -566,11 +567,14 @@ private:
 
     bool spawnServer(const std::filesystem::path& path, std::string& error) {
         const std::wstring executable = path.wstring();
-        std::wstring commandLine = quoteArgument(executable) + L" server --update-notify none";
-        if (options_.apiPort != 3242) {
-            commandLine += L" --api.addr=127.0.0.1:" +
-                           std::to_wstring(options_.apiPort);
-        }
+        std::wstring commandLine = quoteArgument(executable) +
+                                   L" server --update-notify none"
+                                   L" --usb.write-batch-flush-interval=1ms";
+        // Always bind both listeners to loopback, including the default ports:
+        // neither the USB-IP endpoint nor the API has authentication.
+        commandLine += L" --api.addr=127.0.0.1:" +
+                       std::to_wstring(options_.apiPort);
+        commandLine += L" --usb.addr=127.0.0.1:3241";
         logPath_ = writableLogPath();
         if (!logPath_.empty()) {
             commandLine += L" " + quoteArgument(L"--log.file=" + logPath_.wstring());
@@ -695,7 +699,8 @@ private:
 
     void feedbackLoop(SOCKET socket) noexcept {
         std::array<std::uint8_t, 3> header{};
-        std::array<std::uint8_t, 64> payload{};
+        // 0x04 (2 kHz waveform) payloads reach 96 bytes.
+        std::array<std::uint8_t, 128> payload{};
         BufferedSocketReader reader(socket);
         std::optional<DualSenseFeedback> pendingAudio;
         auto audioWindowStarted = std::chrono::steady_clock::time_point{};
@@ -741,7 +746,8 @@ private:
                 break;
             }
 
-            if (frameType != 0x01 && frameType != 0x02 && frameType != 0x03) {
+            if (frameType != 0x01 && frameType != 0x02 && frameType != 0x03 &&
+                frameType != 0x04) {
                 unknownFrames_.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
@@ -767,7 +773,8 @@ private:
                 }
                 // Trigger and conventional rumble requests remain immediate.
                 deliver(feedback);
-            } else if (feedback.kind == FeedbackKind::AudioHapticWaveform) {
+            } else if (feedback.kind == FeedbackKind::AudioHapticWaveform ||
+                       feedback.kind == FeedbackKind::AudioHapticWaveform2k) {
                 audioHapticsFrames_.fetch_add(1, std::memory_order_relaxed);
                 deliver(feedback);
                 audioHapticsDelivered_.fetch_add(1, std::memory_order_relaxed);
@@ -919,6 +926,18 @@ public:
 
     VirtualDualSenseStats stats() const override {
         return active_ ? active_->stats() : VirtualDualSenseStats{};
+    }
+
+    [[nodiscard]] bool supportsMicrophoneAudio() const noexcept override {
+        return active_ && active_->supportsMicrophoneAudio();
+    }
+
+    bool submitMicrophoneAudio(std::span<const std::int16_t> samples) override {
+        return active_ && active_->submitMicrophoneAudio(samples);
+    }
+
+    [[nodiscard]] bool microphoneStreaming() const noexcept override {
+        return active_ && active_->microphoneStreaming();
     }
 
 private:

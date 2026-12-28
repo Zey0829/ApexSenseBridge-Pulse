@@ -12,6 +12,8 @@ namespace ApexSenseBridgeTray.Services
     public class EngineSessionManager
     {
         private const string HidHideBusyMarker = "HidHide is busy: ";
+        private const string HidHideFilterMissingMarker = "HidHide filter missing: ";
+        private const string SpaceStationProxyUnverifiedMarker = "Space Station virtual gamepad unverified: ";
         // Engine waits up to 10 s for the HidHide control device on top of its normal startup.
         private const int MinimumInitializationSeconds = 30;
         private static readonly Regex ExecutableInParentheses =
@@ -31,6 +33,14 @@ namespace ApexSenseBridgeTray.Services
             return true;
         }
 
+        internal static string IsolationFailureKey(string reason)
+        {
+            if (string.IsNullOrEmpty(reason)) return null;
+            if (reason.IndexOf(HidHideFilterMissingMarker, StringComparison.Ordinal) >= 0) return "Loc_HidHideFilterMissing";
+            if (reason.IndexOf(SpaceStationProxyUnverifiedMarker, StringComparison.Ordinal) >= 0) return "Loc_SpaceStationProxyUnverified";
+            return null;
+        }
+
         public bool CanRetryHidHideBusy
         {
             get
@@ -47,11 +57,15 @@ namespace ApexSenseBridgeTray.Services
         {
             string game, profile;
             int slot;
+            PulseTelemetryRoute telemetry;
             lock (syncLock)
             {
                 game = activeGameTitle; profile = activeProfileName; slot = activeApexSlot;
+                telemetry = activeTelemetry;
             }
             if (game == null || profile == null) { error = "Loc_RecoveryBusy"; return false; }
+            if (telemetry != null)
+                return StartSession(game, profile, settings, slot, telemetry, out error);
             return StartSession(game, profile, settings, slot, out error);
         }
 
@@ -74,6 +88,7 @@ namespace ApexSenseBridgeTray.Services
         private int checkingHealth;
         private string activeProfileName;
         private int activeApexSlot;
+        private PulseTelemetryRoute activeTelemetry;
         private readonly SessionRecoveryState recovery = new SessionRecoveryState();
         private BridgeSession.SessionInfo observedExternalSession;
         private readonly Func<string> engineLocator;
@@ -88,16 +103,18 @@ namespace ApexSenseBridgeTray.Services
         {
             string game, profile;
             int slot;
+            PulseTelemetryRoute telemetry;
             lock (syncLock)
             {
                 if (activeSession != null || isStarting || isStopping || !recovery.Begin())
                 { error = "Loc_RecoveryBusy"; return false; }
                 game = recovery.Game; profile = recovery.Profile; slot = recovery.ApexSlot;
+                telemetry = recovery.TelemetryRoute;
             }
             StateChanged?.Invoke();
             bool success = false;
             int exitCode;
-            try { success = StartSessionCore(game, profile, settings, slot, true, out error, out exitCode); return success; }
+            try { success = StartSessionCore(game, profile, settings, slot, telemetry, true, (Func<int, string, bool>)null, out error, out exitCode); return success; }
             finally { lock (syncLock) { if (recovery.Resuming) recovery.Complete(success); } StateChanged?.Invoke(); }
         }
 
@@ -200,11 +217,11 @@ namespace ApexSenseBridgeTray.Services
             failed = status.Phase != SessionPhase.Stopped;
             lastReason = status.Message;
             if (string.IsNullOrWhiteSpace(lastReason) || status.Phase == SessionPhase.Ready || status.Phase == SessionPhase.Stopping)
-                lastReason = "Le moteur s'est arrêté de façon inattendue.";
+                lastReason = "Loc_ErrEngineUnexpectedExit";
             exitReason = lastReason;
             unexpectedExit = true;
             unexpectedExitCode = status.ExitCode;
-            if (!recovery.Offer(activeGameTitle, activeProfileName, activeApexSlot, status.Interruption, status.Stages)) recovery.Clear();
+            if (!recovery.Offer(activeGameTitle, activeProfileName, activeApexSlot, status.Interruption, status.Stages, "Tray", activeTelemetry)) recovery.Clear();
             activeSession.Dispose();
             activeSession = null;
             return true;
@@ -259,6 +276,38 @@ namespace ApexSenseBridgeTray.Services
             }
         }
 
+        public bool ApplyLiveTuning(TraySettings settings)
+        {
+            if (settings == null) return false;
+            int processId;
+            string gameTitle;
+            lock (syncLock)
+            {
+                if (activeSession == null || isStopping) return false;
+                processId = activeSession.ProcessId;
+                gameTitle = activeGameTitle;
+            }
+            if (processId == 0) return false;
+            try
+            {
+                var discovered = BridgeSession.ReadActiveSession();
+                if (discovered == null || discovered.EngineProcessId != processId) return false;
+                using (var client = SessionTuningClient.Open(discovered.Token))
+                {
+                    if (client == null) return false;
+                    var applied = client.ReadApplied();
+                    if (applied == null) return false;
+                    var model = applied.ControllerModel == 6 ? "apex6" : applied.ControllerModel == 4 ? "apex4" : "apex5";
+                    var change = settings.BuildLiveTuning(gameTitle, model);
+                    return change != null && client.Submit(change);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public bool IsSessionHealthy
         {
             get
@@ -295,6 +344,7 @@ namespace ApexSenseBridgeTray.Services
         public event Action<string, string> SessionStarted;
         public event Action<string> SessionStopped;
         public event Action<string> SessionError;
+        public event Action<string> SessionErrorNotification;
         public event Action<string> LogMessage;
         public event Action SteamAlreadyRunning;
 
@@ -313,15 +363,50 @@ namespace ApexSenseBridgeTray.Services
         public bool StartSession(string gameTitle, string profileName, TraySettings settings,
                                  int apexProfileSlot, out string error, out int exitCode)
         {
-            return StartSessionCore(gameTitle, profileName, settings, apexProfileSlot, false, out error, out exitCode);
+            return StartSession(gameTitle, profileName, settings, apexProfileSlot,
+                (PulseTelemetryRoute)null, (Func<int, string, bool>)null, out error, out exitCode);
+        }
+
+        public bool StartSession(string gameTitle, string profileName, TraySettings settings,
+                                 int apexProfileSlot, PulseTelemetryRoute telemetry, out string error)
+        {
+            int exitCode;
+            return StartSession(gameTitle, profileName, settings, apexProfileSlot, telemetry, out error, out exitCode);
+        }
+
+        public bool StartSession(string gameTitle, string profileName, TraySettings settings,
+                                 int apexProfileSlot, PulseTelemetryRoute telemetry, out string error, out int exitCode)
+        {
+            return StartSession(gameTitle, profileName, settings, apexProfileSlot,
+                telemetry, (Func<int, string, bool>)null, out error, out exitCode);
+        }
+
+        internal bool StartSession(string gameTitle, string profileName, TraySettings settings,
+                                 int apexProfileSlot, Func<int, string, bool> isAlreadyAnnounced,
+                                 out string error, out int exitCode)
+        {
+            return StartSession(gameTitle, profileName, settings, apexProfileSlot,
+                (PulseTelemetryRoute)null, isAlreadyAnnounced, out error, out exitCode);
+        }
+
+        internal bool StartSession(string gameTitle, string profileName, TraySettings settings,
+                                 int apexProfileSlot, PulseTelemetryRoute telemetry,
+                                 Func<int, string, bool> isAlreadyAnnounced,
+                                 out string error, out int exitCode)
+        {
+            return StartSessionCore(gameTitle, profileName, settings, apexProfileSlot,
+                telemetry, false, isAlreadyAnnounced, out error, out exitCode);
         }
 
         private bool StartSessionCore(string gameTitle, string profileName, TraySettings settings,
-                                 int apexProfileSlot, bool resuming, out string error, out int exitCode)
+                                 int apexProfileSlot, PulseTelemetryRoute telemetry, bool resuming,
+                                 Func<int, string, bool> isAlreadyAnnounced,
+                                 out string error, out int exitCode)
         {
             error = null;
             exitCode = 0;
             int engineExitCode = 0;
+            PulseTelemetryRoute runTelemetry = null;
 
             lock (syncLock)
             {
@@ -333,6 +418,8 @@ namespace ApexSenseBridgeTray.Services
                 if (!resuming && recovery.BlocksAutomaticActivation)
                 { error = "Loc_RecoveryBusy"; return false; }
                 if (!resuming) recovery.Clear();
+                activeTelemetry = telemetry != null && telemetry.Enabled ? telemetry : null;
+                runTelemetry = activeTelemetry;
                 isStarting = true;
                 stopAfterStart = false;
                 activeGameTitle = gameTitle;
@@ -351,8 +438,8 @@ namespace ApexSenseBridgeTray.Services
             {
                 if (externalSessionProbe())
                 {
-                    error = "Une session ApexSenseBridge gérée par Playnite ou une autre application est déjà active.";
-                    RaiseLogMessage(error + " Le Tray laisse cette session intacte.");
+                    error = "Loc_ErrExternalSessionActive";
+                    RaiseLogMessage(error);
                     RaiseSessionError(error);
                     return false;
                 }
@@ -360,12 +447,14 @@ namespace ApexSenseBridgeTray.Services
                 var enginePath = engineLocator();
                 if (string.IsNullOrWhiteSpace(enginePath))
                 {
-                    error = "ApexSenseBridge.exe est introuvable. Veuillez installer ou réparer ApexSenseBridge.";
+                    error = "Loc_ErrEngineMissing";
                     RaiseSessionError(error);
                     return false;
                 }
 
-                var args = BuildArguments(profileName, settings, apexProfileSlot, gameTitle) +
+                var args = (runTelemetry != null && runTelemetry.Enabled
+                        ? BuildTelemetryArguments(runTelemetry, settings)
+                        : BuildArguments(profileName, settings, apexProfileSlot, gameTitle)) +
                     ControllerSelection.DeviceIndexArgument(settings != null ? settings.SelectedControllerKey : null);
                 RaiseLogMessage(string.Format("Starting bridge: {0} {1}", enginePath, args));
 
@@ -386,7 +475,8 @@ namespace ApexSenseBridgeTray.Services
                 if (session == null)
                 {
                     exitCode = engineExitCode;
-                    RaiseSessionError(error ?? "Échec du démarrage du bridge.");
+                    RaiseSessionError(error ?? "Loc_ErrBridgeStartFailed",
+                        isAlreadyAnnounced == null || !isAlreadyAnnounced(exitCode, error));
                     return false;
                 }
 
@@ -407,7 +497,7 @@ namespace ApexSenseBridgeTray.Services
                 {
                     session.StopAndEnsureExit(TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(5));
                     session.Dispose();
-                    error = "Initialisation annulée.";
+                    error = "Loc_ErrStartCancelled";
                     return false;
                 }
 
@@ -449,6 +539,7 @@ namespace ApexSenseBridgeTray.Services
             lock (syncLock)
             {
                 recovery.Clear();
+                activeTelemetry = null;
                 unexpectedExit = false;
                 if (isStarting && activeSession == null) stopAfterStart = true;
                 if (activeSession == null) return;
@@ -476,7 +567,7 @@ namespace ApexSenseBridgeTray.Services
                     if (!clean || final.Phase == SessionPhase.Failed)
                     {
                         failed = true;
-                        lastReason = !clean ? "L'arrêt du moteur n'a pas été confirmé." : final.Message;
+                        lastReason = !clean ? "Loc_ErrStopNotConfirmed" : final.Message;
                     }
                 }
                 sessionToStop.Dispose();
@@ -490,7 +581,7 @@ namespace ApexSenseBridgeTray.Services
             }
         }
 
-        private void RaiseSessionError(string err)
+        private void RaiseSessionError(string err, bool notify = true)
         {
             lock (syncLock) { lastReason = err; failed = true; }
             StateChanged?.Invoke();
@@ -499,6 +590,8 @@ namespace ApexSenseBridgeTray.Services
             {
                 errHandler(err);
             }
+            var notificationHandler = SessionErrorNotification;
+            if (notify && notificationHandler != null) notificationHandler(err);
         }
 
         internal static bool IsExternalSessionActive()
@@ -551,12 +644,70 @@ namespace ApexSenseBridgeTray.Services
                 profileName, false, 12, false, apexProfileSlot,
                 zoneEmulation: settings == null || settings.ZoneEmulation,
                 apex6Rate2k: settings == null || settings.Apex6Rate2kHz,
-                audioAssist: settings != null && settings.AudioAssist);
+                audioAssist: settings != null && settings.AudioAssist,
+                speakerAudioRouting: settings != null && settings.SpeakerAudioRoutingEnabled,
+                speakerAudioOutputDeviceId: settings != null ? settings.SpeakerAudioOutputDeviceId : null,
+                speakerAudioGainPercent: settings != null ? settings.SpeakerAudioGainPercent : 100,
+                microphoneAudioRouting: settings != null && settings.MicrophoneAudioRoutingEnabled,
+                microphoneAudioDeviceId: settings != null ? settings.MicrophoneAudioDeviceId : null,
+                stickTouchpadMode: settings != null
+                    ? TraySettings.NormalizeChoice(settings.StickTouchpadMode, TraySettings.StickTouchpadModes) : null,
+                stickTouchpadButton: settings != null
+                    ? TraySettings.NormalizeChoice(settings.StickTouchpadButton, TraySettings.StickTouchpadButtons) : null);
             // Send all model profiles; only the engine's verified device selects
             // one. A stale UI label / hot swap can never select another model's data.
             return arguments + (settings != null
                 ? settings.BuildControllerCalibrationArguments(settings.GetGameTuning(gameTitle))
                 : string.Empty);
+        }
+
+        internal static string BuildTelemetryArguments(PulseTelemetryRoute telemetry, TraySettings settings = null)
+        {
+            int port = telemetry != null ? telemetry.UdpPort : PulseTelemetryRoute.DefaultUdpPort;
+            int redline = telemetry != null ? telemetry.RedlinePercent : PulseTelemetryRoute.DefaultRedlinePercent;
+            int release = telemetry != null ? telemetry.RedlineReleasePercent : PulseTelemetryRoute.DefaultRedlineReleasePercent;
+            int topGear = telemetry != null ? telemetry.TopGear : 0;
+            bool grip = true;
+            if (settings != null)
+            {
+                string model = ResolveTelemetryCalibrationModel(settings.SelectedControllerKey) ?? "apex5";
+                var calibration = settings.GetControllerCalibration(model);
+                if (calibration != null) grip = calibration.EnableRumble;
+            }
+            // The direct telemetry command writes the APEX 5 triggers/grips
+            // itself; no virtual DualSense calibration belongs on this command.
+            return BridgeArguments.BuildTelemetry(port, redline, release, grip, topGear);
+        }
+
+        // ControllerDetectionService keys are HID paths ("\\?\hid#vid_37d7&pid_2401...").
+        // Match the VID/PID families the engine verifies; other keys are unidentifiable.
+        private static string ResolveTelemetryCalibrationModel(string selectedControllerKey)
+        {
+            if (string.IsNullOrWhiteSpace(selectedControllerKey)) return null;
+            string key = selectedControllerKey.Trim();
+            if (string.Equals(key, "apex4", StringComparison.OrdinalIgnoreCase)) return "apex4";
+            if (string.Equals(key, "apex5", StringComparison.OrdinalIgnoreCase)) return "apex5";
+            if (string.Equals(key, "apex6", StringComparison.OrdinalIgnoreCase)) return "apex6";
+            int vendor = ExtractHexId(key, "vid_");
+            int product = ExtractHexId(key, "pid_");
+            if (vendor == 0x04B4 && product == 0x2412) return "apex4";
+            if (vendor == 0x37D7 && product == 0x2502) return "apex6";
+            if (vendor == 0x37D7 && product > 0 && ((product >> 12) & 0xF) == 0x2) return "apex5";
+            return null;
+        }
+
+        private static int ExtractHexId(string text, string marker)
+        {
+            int index = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return -1;
+            int start = index + marker.Length;
+            int end = start;
+            while (end < text.Length && end - start < 4 && Uri.IsHexDigit(text[end])) end++;
+            if (end - start != 4) return -1;
+            int value;
+            return int.TryParse(text.Substring(start, 4),
+                System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out value) ? value : -1;
         }
     }
 }

@@ -45,6 +45,7 @@ ParseResult parse(std::initializer_list<std::string_view> arguments) {
 int main() {
     using Backend = asb::dualsense::VirtualDualSenseBackend;
     using Profile = asb::dualsense::TouchpadGestureProfile;
+    using StickMode = asb::dualsense::TouchpadStickMode;
     using namespace std::chrono_literals;
 
     const auto defaults = parse({});
@@ -60,6 +61,7 @@ int main() {
     assert(defaults.options.apex4GyroStrengthPercent == 100);
     assert(defaults.options.apex4GyroYawStrengthPercent == 100);
     assert(defaults.options.touchpadProfile == Profile::None);
+    assert(defaults.options.touchpadStickMode == StickMode::Off);
     assert(defaults.options.zoneEmulation);
     assert(defaults.options.lightbarBrightnessPercent == 100);
     // Audio assist is opt-in: default arguments must not start a capture
@@ -74,7 +76,8 @@ int main() {
         "--lightbar-brightness", "40",
         "--haptic-threshold", "25", "--apex4-gyro-strength", "175",
         "--apex4-gyro-yaw-strength", "225", "--verify-virtual-input",
-        "--touchpad-profile", "warframe", "--apex-profile", "4",
+        "--touchpad-profile", "warframe", "--touchpad-stick-mode", "split",
+        "--touchpad-stick-buttons", "LM,RM,M1", "--apex-profile", "4",
         "--session-token", "0123456789abcdefABCDEF0123456789",
         "--session-owner-pid", "4294967295"});
     assert(complete.succeeded);
@@ -92,6 +95,7 @@ int main() {
     assert(complete.options.apex4GyroYawStrengthPercent == 225);
     assert(complete.options.verifyVirtualInput);
     assert(complete.options.touchpadProfile == Profile::Warframe);
+    assert(complete.options.touchpadStickMode == StickMode::Split);
     assert(complete.options.apexProfileSlot == std::uint8_t{3});
     assert(complete.options.sessionOwnerProcessId == UINT32_MAX);
 
@@ -118,6 +122,26 @@ int main() {
         assert(!parse({"--audio-assist-gain", gain}).succeeded);
     }
     assert(!parse({"--audio-assist-gain"}).succeeded);
+    assert(usage.find("--touchpad-stick-mode") != std::string_view::npos);
+    assert(usage.find("--audio-routing") != std::string_view::npos);
+    assert(parse({}).options.touchpadStickMode == StickMode::Off);
+    assert(parse({}).options.touchpadStickButtons == asb::dualsense::kTouchpadStickButtonFn);
+    assert(parse({"--touchpad-stick-mode", "right"}).options.touchpadStickMode == StickMode::RightStick);
+    assert(!parse({"--touchpad-stick-mode", "both"}).succeeded);
+    assert(!parse({"--touchpad-stick-mode"}).succeeded);
+    assert(parse({"--touchpad-stick-buttons", "FN,LM"}).options.touchpadStickButtons ==
+           (asb::dualsense::kTouchpadStickButtonFn | asb::dualsense::kTouchpadStickButtonLM));
+    assert(!parse({"--touchpad-stick-buttons", "M5"}).succeeded);
+    assert(!parse({"--touchpad-stick-buttons"}).succeeded);
+    const auto audio = parse({"--audio-routing", "--audio-output", "{id}", "--audio-gain", "150",
+                              "--microphone-routing", "--microphone-device", "{mic}"});
+    assert(audio.succeeded && audio.options.speakerAudioRouting && audio.options.microphoneAudioRouting);
+    assert(audio.options.speakerAudioOutputDeviceId == "{id}" && audio.options.microphoneAudioDeviceId == "{mic}");
+    assert(audio.options.speakerAudioGainPercent == 150);
+    assert(parse({"--audio-routing"}).options.speakerAudioGainPercent == 100);
+    assert(!parse({"--audio-gain", "50"}).succeeded);
+    assert(!parse({"--audio-routing", "--audio-gain", "201"}).succeeded);
+    assert(!parse({"--microphone-device", "{mic}"}).succeeded);
 
     assert(parse({"--virtual-backend", "integrated"}).options.virtualBackend ==
            Backend::Integrated);
@@ -285,8 +309,23 @@ int main() {
     assert(noRumble.succeeded);
     assert(asb::cli::applyControllerCalibration(noRumble.options, "apex6", boostError));
     assert(noRumble.options.apex6SampleRateHz == 1000 && !noRumble.options.apex6SampleRateExplicit);
-    assert(!parse({"--controller-calibration", "apex6:100:101:0:1:0:100:100"}).succeeded);
+    auto extendedApex6 = parse({"--controller-calibration", "apex6:100:150:0:1:0:100:100"});
+    assert(extendedApex6.succeeded);
+    assert(asb::cli::applyControllerCalibration(extendedApex6.options, "apex6", boostError));
+    assert(extendedApex6.options.vibrationStrengthPercent == 150);
+    auto maximumApex6 = parse({"--controller-calibration", "apex6:100:200:0:1:0:100:100"});
+    assert(maximumApex6.succeeded);
+    assert(asb::cli::applyControllerCalibration(maximumApex6.options, "apex6", boostError));
+    assert(maximumApex6.options.vibrationStrengthPercent == 200);
+    assert(!parse({"--controller-calibration", "apex6:100:201:0:1:0:100:100"}).succeeded);
     assert(!parse({"--controller-calibration", "apex5:100:201:12:1:0:100:100"}).succeeded);
+    auto strongTriggers = parse({"--controller-calibration", "apex6:200:100:0:1:0:100:100"});
+    assert(strongTriggers.succeeded);
+    assert(asb::cli::applyControllerCalibration(strongTriggers.options, "apex6", boostError));
+    assert(strongTriggers.options.triggerStrengthPercent == 200);
+    assert(!parse({"--controller-calibration", "apex6:201:100:0:1:0:100:100"}).succeeded);
+    assert(!parse({"--controller-calibration", "apex5:101:100:12:1:0:100:100"}).succeeded);
+    assert(!parse({"--controller-calibration", "apex4:101:100:12:1:0:100:100"}).succeeded);
 
     const auto calibrated = parse({
         "--controller-calibration", "apex4:35:60:24:0:0:175:225",
@@ -323,6 +362,54 @@ int main() {
     assert(asb::cli::applyControllerCalibration(legacy, "apex5", calibrationError));
     assert(legacy.triggerStrengthPercent == complete.options.triggerStrengthPercent && legacy.syncLightbar);
     assert(legacy.lightbarBrightnessPercent == 40);
+    // Explicit haptics options are valid when the selected calibration enables
+    // grip haptics; parse must not reject them before model verification.
+    {
+        const auto withHaptics = parse({
+            "--controller-calibration", "apex4:100:100:12:0:0:100:100",
+            "--controller-calibration", "apex5:100:100:12:1:0:100:100",
+            "--controller-calibration", "apex6:100:100:0:1:0:100:100",
+            "--haptic-threshold", "25",
+            "--apex6-haptic-gain", "150"});
+        assert(withHaptics.succeeded);
+        auto options = withHaptics.options;
+        std::string errorText;
+        assert(asb::cli::applyControllerCalibration(options, "apex6", errorText));
+        assert(options.routeRumble);
+        assert(options.apex6HapticGainPercent == 150);
+
+        const auto withoutHaptics = parse({
+            "--controller-calibration", "apex6:100:100:0:0:0:100:100",
+            "--haptic-threshold", "25"});
+        assert(withoutHaptics.succeeded);
+        auto offOptions = withoutHaptics.options;
+        assert(!asb::cli::applyControllerCalibration(offOptions, "apex6", errorText));
+        assert(errorText.find("--haptic-threshold requires grip haptics") != std::string::npos);
+
+        const auto gainWithoutHaptics = parse({
+            "--controller-calibration", "apex6:100:100:0:0:0:100:100",
+            "--apex6-haptic-gain", "150"});
+        assert(gainWithoutHaptics.succeeded);
+        auto gainOptions = gainWithoutHaptics.options;
+        assert(!asb::cli::applyControllerCalibration(gainOptions, "apex6", errorText));
+        assert(errorText.find("--apex6-haptic-gain requires grip haptics") != std::string::npos);
+
+        if (asb::cli::kApex6ShapingOptionsEnabled) {
+            const auto withDuck = parse({
+                "--controller-calibration", "apex6:100:100:0:1:0:100:100",
+                "--apex6-grip-duck", "50"});
+            assert(withDuck.succeeded);
+            auto duckOptions = withDuck.options;
+            assert(asb::cli::applyControllerCalibration(duckOptions, "apex6", errorText));
+            assert(duckOptions.apex6GripDuckPercent == 50);
+            const auto duckOff = parse({
+                "--controller-calibration", "apex6:100:100:0:0:0:100:100",
+                "--apex6-grip-duck", "50"});
+            assert(duckOff.succeeded);
+            auto duckOffOptions = duckOff.options;
+            assert(!asb::cli::applyControllerCalibration(duckOffOptions, "apex6", errorText));
+        }
+    }
     // The optional eighth field carries the brightness limit; the calibration
     // of the verified model replaces any plain --lightbar-brightness.
     auto limited = parse({"--lightbar-brightness", "40",
@@ -335,6 +422,17 @@ int main() {
     auto limitedApex4 = limited.options;
     assert(asb::cli::applyControllerCalibration(limitedApex4, "apex4", calibrationError));
     assert(limitedApex4.lightbarBrightnessPercent == 100 && !limitedApex4.syncLightbar);
+    auto apex6Rgb = parse({"--controller-calibration", "apex4:100:100:12:1:0:100:100:100",
+                           "--controller-calibration", "apex5:100:100:12:1:0:100:100:100",
+                           "--controller-calibration", "apex6:100:100:0:1:1:100:100:100"});
+    assert(apex6Rgb.succeeded);
+    assert(asb::cli::applyControllerCalibration(apex6Rgb.options, "apex6", calibrationError));
+    assert(apex6Rgb.options.syncLightbar && apex6Rgb.options.lightbarBrightnessPercent == 100);
+    auto apex6Dimmed = parse({"--controller-calibration", "apex6:80:90:0:1:1:100:100:40"});
+    assert(apex6Dimmed.succeeded);
+    assert(asb::cli::applyControllerCalibration(apex6Dimmed.options, "apex6", calibrationError));
+    assert(apex6Dimmed.options.syncLightbar && apex6Dimmed.options.lightbarBrightnessPercent == 40);
+    assert(apex6Dimmed.options.routeRumble && apex6Dimmed.options.triggerStrengthPercent == 80);
     for (const auto brightness : {"0", "100"}) {
         assert(parse({"--controller-calibration",
                       std::string("apex5:45:70:12:1:1:100:100:") + brightness}).succeeded);
@@ -343,7 +441,7 @@ int main() {
              "apex5:45:70:12:1:1:100:100:101", "apex5:45:70:12:1:1:100:100:-1",
              "apex5:45:70:12:1:1:100:100:4x", "apex5:45:70:12:1:1:100:100:",
              "apex5:45:70:12:1:1:100:100:40:1", "apex4:35:60:24:0:0:175:225:40",
-             "apex6:80:90:0:1:0:100:100:99"})
+             "apex6:80:90:0:1:1:100:100:101", "apex6:80:90:0:1:1:150:100:40"})
         assert(!parse({"--controller-calibration", invalid}).succeeded);
     for (const auto invalid : {
              "apex7:100:100:12:1:0:100:100", "apex4:101:100:12:1:0:100:100",
@@ -358,6 +456,40 @@ int main() {
     assert(!parse({"--controller-calibration"}).succeeded);
     assert(!parse({"--controller-calibration", "apex4:100:100:12:1:0:100:100",
                    "--controller-calibration", "apex4:100:100:12:1:0:100:100"}).succeeded);
+
+    namespace rear = asb::platform::rear;
+    namespace button = asb::dualsense::button;
+    assert(!rear::hasBindings(defaults.options.rearButtonBindings));
+    assert(rear::formatRearMap(defaults.options.rearButtonBindings) == "none");
+    const auto rearMap = parse({"--rear-map", "M1=R1,M2=L1,M3=R3,M4=L3"});
+    assert(rearMap.succeeded);
+    assert(rear::hasBindings(rearMap.options.rearButtonBindings));
+    assert(rearMap.options.rearButtonBindings[0].buttons == button::kR1);
+    assert(rearMap.options.rearButtonBindings[1].buttons == button::kL1);
+    assert(rearMap.options.rearButtonBindings[2].buttons == button::kR3);
+    assert(rearMap.options.rearButtonBindings[3].buttons == button::kL3);
+    assert(rearMap.options.rearButtonBindings[4] == rear::RearAction{});
+    assert(rearMap.options.rearButtonBindings[5] == rear::RearAction{});
+    assert(rear::formatRearMap(rearMap.options.rearButtonBindings) ==
+           "M1=R1,M2=L1,M3=R3,M4=L3");
+    const auto mixedCase = parse({"--rear-map", " m4 = dpadleft , LM=ps,rm=Touchpad,M1=none,"});
+    assert(mixedCase.succeeded);
+    assert(mixedCase.options.rearButtonBindings[3].dpad == 0x04);
+    assert(mixedCase.options.rearButtonBindings[3].buttons == 0);
+    assert(mixedCase.options.rearButtonBindings[4].buttons == button::kPs);
+    assert(mixedCase.options.rearButtonBindings[5].buttons == button::kTouchpadClick);
+    assert(rear::formatRearMap(mixedCase.options.rearButtonBindings) ==
+           "M4=DpadLeft,LM=PS,RM=Touchpad");
+    const auto emptyMap = parse({"--rear-map", ""});
+    assert(emptyMap.succeeded && !rear::hasBindings(emptyMap.options.rearButtonBindings));
+    for (const auto invalid : {"M5=R1", "M1=RB", "M1", "M1=", "=R1", "M1=R1,M1=L1",
+                               "M1=R1;M2=L1", "M1==R1"}) {
+        const auto rejected = parse({"--rear-map", invalid});
+        assert(!rejected.succeeded);
+        assert(rejected.error.find("--rear-map") != std::string::npos);
+    }
+    assert(!parse({"--rear-map"}).succeeded);
+    assert(!parse({"--rear-map", "M1=R1", "--rear-map", "M2=L1"}).succeeded);
 
     return 0;
 }

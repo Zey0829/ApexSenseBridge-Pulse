@@ -1,11 +1,20 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$RuntimeDir,
+    [string]$RuntimeDir = "",
     [string]$IsccPath = ""
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$cmakeText = Get-Content -LiteralPath (Join-Path $repoRoot "CMakeLists.txt") -Raw
+if ($cmakeText -notmatch 'project\(ApexSenseBridge\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+    throw "Could not read the project version from CMakeLists.txt"
+}
+$version = $Matches[1]
+$releaseLabel = "$version-pulse"
+if ([string]::IsNullOrWhiteSpace($RuntimeDir)) {
+    $RuntimeDir = Join-Path $repoRoot "dist\runtime-$releaseLabel"
+    & (Join-Path $PSScriptRoot "build-pulse-runtime.ps1") -RuntimeDir $RuntimeDir
+}
 if ([string]::IsNullOrWhiteSpace($IsccPath)) {
     $candidates = @(
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
@@ -25,19 +34,41 @@ if ([string]::IsNullOrWhiteSpace($IsccPath) -or -not (Test-Path -LiteralPath $Is
 if (-not (Test-Path -LiteralPath $RuntimeDir -PathType Container)) {
     throw "RuntimeDir does not exist: $RuntimeDir"
 }
+$stage = Join-Path $repoRoot "dist\stage"
+$runtimeFull = [System.IO.Path]::GetFullPath($RuntimeDir).TrimEnd('\')
+$stageFull = [System.IO.Path]::GetFullPath($stage).TrimEnd('\')
+if ($runtimeFull -eq $stageFull -or
+    $runtimeFull.StartsWith($stageFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw "RuntimeDir must not be dist\stage (stage is rebuilt from RuntimeDir): $RuntimeDir"
+}
 $required = @(
     "ApexSenseBridge.exe",
     "ApexSenseBridgeControl.exe",
     "ApexSenseBridgeTray.exe",
+    "ApexSenseBridgeTray.exe.config",
     "ApexSenseBridgePulse.exe",
     "libVIIPER.dll",
     "viiper.exe",
     "Install-Drivers.ps1",
+    "Install-Drivers.cmd",
+    "README-PULSE.txt",
+    "README-PORTABLE.txt",
+    "Start-ApexSenseBridge.cmd",
     "Data\supported_games.json",
     "Data\pulse_routes.json",
     "Drivers\USBip-0.9.8.0-x64.exe",
     "Drivers\HidHide_1.5.230_x64.exe",
-    "Resources\app.ico"
+    "Resources\app.ico",
+    "Resources\logo.png",
+    "Licenses\ApexSenseBridge-LICENSE.txt",
+    "Licenses\LICENSE-GPL-3.0.txt",
+    "Licenses\THIRD_PARTY_NOTICES.md",
+    "Licenses\driver-manifest.json",
+    "Licenses\VIIPER-LICENSE.txt",
+    "Licenses\VIIPER-SOURCE.txt",
+    "Licenses\VIIPER-v0.9.0-asb.patch",
+    "Docs\AUDIO-ASSIST.md",
+    "Docs\RELEASE_NOTES_$version.md"
 )
 foreach ($relative in $required) {
     $path = Join-Path $RuntimeDir $relative
@@ -45,7 +76,6 @@ foreach ($relative in $required) {
         throw "RuntimeDir is missing required file: $relative"
     }
 }
-$stage = Join-Path $repoRoot "dist\stage"
 if (Test-Path -LiteralPath $stage) {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }

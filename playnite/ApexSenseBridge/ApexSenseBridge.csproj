@@ -9,7 +9,7 @@
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>ApexSenseBridge</RootNamespace>
     <AssemblyName>ApexSenseBridge</AssemblyName>
-    <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <Deterministic>true</Deterministic>
     <PlayniteSdkPath Condition="'$(PlayniteSdkPath)' == '' and '$(PLAYNITE_SDK_PATH)' != ''">$(PLAYNITE_SDK_PATH)</PlayniteSdkPath>
@@ -59,6 +59,22 @@
     <Compile Include="AutomaticProfileDetector.cs" />
     <Compile Include="SupportedGameCatalog.cs" />
     <Compile Include="UpdateManager.cs" />
+    <Compile Include="WidgetHost.cs" />
+    <Compile Include="..\..\ApexSenseBridgeTray\Services\WidgetControlServer.cs">
+      <Link>WidgetControlServer.cs</Link>
+    </Compile>
+    <Compile Include="..\..\ApexSenseBridgeTray\Services\WidgetControlService.cs">
+      <Link>WidgetControlService.cs</Link>
+    </Compile>
+    <Compile Include="..\..\ApexSenseBridgeTray\Services\WidgetPackageLocator.cs">
+      <Link>WidgetPackageLocator.cs</Link>
+    </Compile>
+    <Compile Include="..\..\ApexSenseBridgeTray\Services\TouchpadRemapGuide.cs">
+      <Link>TouchpadRemapGuide.cs</Link>
+    </Compile>
+    <Compile Include="..\..\shared\SessionTuning.cs">
+      <Link>SessionTuning.cs</Link>
+    </Compile>
     <Compile Include="..\..\shared\UpdatePackage.cs">
       <Link>UpdatePackage.cs</Link>
     </Compile>
@@ -67,6 +83,9 @@
     </Compile>
     <Compile Include="..\..\shared\InstallLocator.cs">
       <Link>InstallLocator.cs</Link>
+    </Compile>
+    <Compile Include="..\..\shared\InstallerChoices.cs">
+      <Link>InstallerChoices.cs</Link>
     </Compile>
     <Compile Include="..\..\shared\BridgeSession.cs">
       <Link>BridgeSession.cs</Link>

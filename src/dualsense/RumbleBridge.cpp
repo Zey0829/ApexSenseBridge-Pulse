@@ -25,6 +25,10 @@ void RumbleBridge::handle(const DualSenseFeedback& feedback) {
     if (failed_.load(std::memory_order_relaxed)) {
         return;
     }
+    if (feedback.kind == FeedbackKind::AudioHapticWaveform ||
+        feedback.kind == FeedbackKind::AudioHapticWaveform2k) {
+        return;
+    }
 
     const auto now = Clock::now();
     std::lock_guard lock(stateMutex_);
@@ -106,6 +110,14 @@ void RumbleBridge::poll() {
     } else if (pendingOutput_) {
         writeDesiredLocked(mixedLevelsLocked(), now, false, false);
     }
+}
+
+void RumbleBridge::setStrengthPercent(unsigned percent) {
+    const auto now = Clock::now();
+    std::lock_guard lock(stateMutex_);
+    strengthPercent_ = (std::min)(percent, 200U);
+    if (failed_.load(std::memory_order_relaxed)) return;
+    writeDesiredLocked(mixedLevelsLocked(), now, true, false);
 }
 
 bool RumbleBridge::expireAudioLocked(Clock::time_point now) noexcept {

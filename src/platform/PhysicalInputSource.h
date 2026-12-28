@@ -3,6 +3,7 @@
 #include "core/DeviceInfo.h"
 #include "dualsense/DualSenseInput.h"
 #include "platform/PhysicalInputActivity.h"
+#include "platform/RearButtonBindings.h"
 
 #include <chrono>
 #include <cstdint>
@@ -33,6 +34,7 @@ struct PhysicalInputSourceStats {
     std::uint64_t vendorMaximumGapMs = 0;
     std::uint64_t vendorStaleTriggerGaps = 0;
     PhysicalInputActivityStats activity{};
+    PhysicalTriggerSourceStats triggerSources{};
 };
 
 // Reads the complete physical APEX game state for the mandatory
@@ -57,6 +59,18 @@ public:
     virtual void setBatteryState(std::uint8_t batteryPercent, std::uint8_t chargeState) noexcept {
         (void)batteryPercent;
         (void)chargeState;
+    }
+    virtual void setApex6Identity(std::uint8_t deviceType,
+                                  std::uint16_t firmwareMain) noexcept {
+        (void)deviceType;
+        (void)firmwareMain;
+    }
+    virtual bool setRearButtonBindings(const rear::RearButtonBindings& bindings) noexcept {
+        (void)bindings;
+        return false;
+    }
+    [[nodiscard]] virtual std::uint16_t touchpadStickButtonMask() const noexcept {
+        return 0;
     }
 };
 

@@ -64,6 +64,7 @@ internal static class UpdatePackageTests
             TestExtractRechecksPackage();
             TestRealAuthenticodeRejectsUnsignedPackage();
             TestRealDefaultsRejectUnsignedInstalledEngine();
+            TestProjectTestSignature();
         }
         finally
         {
@@ -233,7 +234,7 @@ internal static class UpdatePackageTests
     private static void TestAssetPolicy()
     {
         const string url =
-            "https://github.com/ReynArts/ApexSenseBridge/releases/download/v1.1.0/ApexSenseBridge-Update.zip";
+            "https://github.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v1.1.0/ApexSenseBridge-Update.zip";
         Assert(UpdatePackage.IsExpectedUpdateAsset("ApexSenseBridge-Update.zip", url),
             "official update asset must be accepted");
         Assert(UpdatePackage.IsExpectedUpdateAsset("apexsensebridge-update.ZIP", url),
@@ -247,12 +248,12 @@ internal static class UpdatePackageTests
         Assert(!UpdatePackage.IsExpectedUpdateAsset("ApexSenseBridge-Update.zip",
             url.Replace("github.com", "example.com")), "other hosts must be rejected");
         Assert(!UpdatePackage.IsExpectedUpdateAsset("ApexSenseBridge-Update.zip",
-            url.Replace("/ReynArts/", "/Someone/")), "other repositories must be rejected");
+            url.Replace("/Zey0829/", "/Someone/")), "other repositories must be rejected");
         Assert(!UpdatePackage.IsExpectedUpdateAsset("ApexSenseBridge-Update.zip", null),
             "null url must be rejected");
         Assert(!UpdatePackage.IsExpectedUpdateAsset(null, url), "null name must be rejected");
         Assert(!UpdatePackage.IsExpectedUpdateAsset("ApexSenseBridge-Update.zip",
-            "https://github.com.evil.com/ReynArts/ApexSenseBridge/releases/download/v1/x"),
+            "https://github.com.evil.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v1/x"),
             "look-alike host must be rejected");
     }
 
@@ -274,6 +275,11 @@ internal static class UpdatePackageTests
             "nested file not listed correctly");
 
         Assert(Verify(zip, "1.1.0", out manifest, out error), "version without v prefix rejected");
+        string pulseZip = BuildPackage(NewCaseDirectory("pulse-version"), StandardFiles(), version: "1.3.0-pulse");
+        Assert(Verify(pulseZip, "v1.3.0-pulse", out manifest, out error),
+            "a -pulse package version was rejected: " + error);
+        Assert(manifest != null && manifest.Version == "1.3.0-pulse",
+            "-pulse manifest version was not preserved");
         Assert(Directory.GetDirectories(directory, ".verify-*").Length == 0,
             "verification left a temporary directory behind");
 
@@ -998,6 +1004,54 @@ internal static class UpdatePackageTests
             UpdatePackage.SignatureTrustCheck = trust;
             UpdatePackage.SignerSubjectReader = subject;
             UpdatePackage.InstalledVersionReader = version;
+        }
+    }
+
+    private static void TestProjectTestSignature()
+    {
+        const uint untrustedRoot = 0x800B0109;
+        const uint badDigest = 0x80096010;
+        string directory = NewCaseDirectory("project-test-signature");
+        string fixture = TrayLearningTests.FindRepositoryFile(
+            System.IO.Path.Combine("tests", "fixtures", "project-test-signed.bin"));
+        Assert(fixture != null, "the file signed with the project test certificate is missing");
+        byte[] original = File.ReadAllBytes(fixture);
+        string signed = System.IO.Path.Combine(directory, "signed.exe");
+        File.WriteAllBytes(signed, original);
+
+        byte[] signer;
+        uint status = ReleaseSecurity.VerifySignature(signed, out signer);
+        Assert(status == 0 || status == untrustedRoot,
+            "the project test signature is no longer intact: 0x" + status.ToString("X8"));
+        Assert(ReleaseSecurity.HasAcceptedSignature(signed),
+            "a file signed with the project test certificate must be accepted");
+        Assert(!ReleaseSecurity.HasPublisherSignature(signed),
+            "the project test certificate must not lock an install to that publisher");
+        Assert(ReleaseSecurity.IsProjectTestSignature(untrustedRoot, signer) &&
+               ReleaseSecurity.IsProjectTestSignature(0, signer),
+            "the project test certificate must be recognised by its fingerprint");
+        Assert(!ReleaseSecurity.IsProjectTestSignature(badDigest, signer) &&
+               !ReleaseSecurity.IsProjectTestSignature(0x80096004, signer) &&
+               !ReleaseSecurity.IsProjectTestSignature(0x800B0101, signer),
+            "any other signature failure must be rejected even with the project test certificate");
+        byte[] otherCertificate = (byte[])signer.Clone();
+        otherCertificate[otherCertificate.Length - 1] ^= 1;
+        Assert(!ReleaseSecurity.IsProjectTestSignature(untrustedRoot, otherCertificate) &&
+               !ReleaseSecurity.IsProjectTestSignature(untrustedRoot, new byte[0]) &&
+               !ReleaseSecurity.IsProjectTestSignature(untrustedRoot, null),
+            "another self-signed certificate must be rejected");
+
+        int certificateTable = BitConverter.ToInt32(original,
+            BitConverter.ToInt32(original, 0x3C) + 24 +
+            (BitConverter.ToUInt16(original, BitConverter.ToInt32(original, 0x3C) + 24) == 0x20B ? 112 : 96) + 32);
+        foreach (int offset in new[] { 5000, certificateTable + 8 + 1640, certificateTable + 8 + 2100 })
+        {
+            byte[] altered = (byte[])original.Clone();
+            altered[offset] ^= 0x55;
+            string path = System.IO.Path.Combine(directory, "altered-" + offset + ".exe");
+            File.WriteAllBytes(path, altered);
+            Assert(!ReleaseSecurity.HasAcceptedSignature(path),
+                "a file altered at offset " + offset + " must be rejected");
         }
     }
 

@@ -18,7 +18,9 @@ namespace ApexSenseBridgeTray.Services
 
     internal static class ReportRelayClient
     {
-        public const string DefaultEndpoint = "https://asb-reports.reynarts.workers.dev/v1/report";
+        // The upstream report relay belongs to the upstream project; this build
+        // keeps it disabled unless a local endpoint is configured explicitly.
+        public const string DefaultEndpoint = "";
         public const long MaximumLogsBytes = 10L * 1024L * 1024L;
         public const long MaximumImageBytes = 8L * 1024L * 1024L;
 
@@ -76,7 +78,10 @@ namespace ApexSenseBridgeTray.Services
                         }
                         else
                         {
-                            result.Error = Convert.ToString(Get(data, "error")) ?? ("http_" + (int)response.StatusCode);
+                            string errorText = Convert.ToString(Get(data, "error"));
+                            result.Error = string.IsNullOrWhiteSpace(errorText)
+                                ? "http_" + (int)response.StatusCode
+                                : errorText;
                         }
                     }
                 }

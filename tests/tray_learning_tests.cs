@@ -54,6 +54,7 @@ internal static class TrayLearningTests
             TestDatabaseExecutableMissPerformance();
             TestGeneratedDatabaseExecutableCoverage();
             TestCatalogAddedDates();
+            TestCoverMemoryBudget();
             TestActivationPolicyStillAppliesAfterLearning();
             TestManualFixGamesPreservePhysicalInput();
             TestManualFixGuideEntries();
@@ -64,6 +65,19 @@ internal static class TrayLearningTests
             TestSharedBridgeArguments();
             TestAudioAssistDefaultsAndLatencyArguments();
             TestControllerCalibrations();
+            TestLiveTuningResolution();
+            TestExtendedVibrationGate();
+            TestExtendedTriggerGate();
+            TestInstallerStatisticsChoice();
+            TestExtendedVibrationLocalization();
+            TestSessionTuningClientProtocol();
+            TestAudioRoutingSettings();
+            TestStickTouchpadSettings();
+            TestWidgetControlService();
+            TestWidgetControlServer();
+            TestWidgetPackageLocator();
+            TestWidgetBrokerLease();
+            TestWidgetBrokerYield();
             TestReportRelayClient();
             TestControllerCalibrationDetection();
             TestMultipleControllerDetection();
@@ -72,6 +86,12 @@ internal static class TrayLearningTests
             TestApex6Rate2kHzSetting();
             TestApex6Rate2kHzLocalization();
             TestPulseSettingsUiAndLocalization();
+            TestPulseTelemetryRouteModel();
+            TestPulseTelemetrySettings();
+            TestPulseTelemetryArguments();
+            TestPulseTelemetrySessionStart();
+            TestPulseTelemetryDetectionBranch();
+            TestPulseTelemetryUiAndLocalization();
             TestSessionStatusDiscovery();
             TestRecoveryPolicy();
             TestHidHideBusyDetection();
@@ -86,6 +106,7 @@ internal static class TrayLearningTests
             TestStartRetryPolicy();
             TestAutomaticStartPause();
             TestIdentityFailureQuickRetry();
+            TestIdentityFailureNotifiesOncePerGame();
             TestPidChurningFailureLoopPauses();
             TestUnexpectedEngineExitBacksOff();
             TestLauncherHandoffGraceAndInstallFolder();
@@ -119,10 +140,18 @@ internal static class TrayLearningTests
     private static void TestReleaseAssetPolicy()
     {
         const string officialUrl =
-            "https://github.com/ReynArts/ApexSenseBridge/releases/download/v0.6.3/ApexSenseBridge-Setup.exe";
+            "https://github.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v0.6.3/ApexSenseBridge-Setup.exe";
         Assert(ReleaseSecurity.IsExpectedSetupAsset(
             "ApexSenseBridge-Setup.exe", officialUrl),
             "the exact official setup asset should be accepted");
+        const string pulseUrl =
+            "https://github.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v1.3.0-pulse/ApexSenseBridge-Pulse-Setup-1.3.0-pulse.exe";
+        Assert(ReleaseSecurity.IsExpectedSetupAsset(
+            "ApexSenseBridge-Pulse-Setup-1.3.0-pulse.exe", pulseUrl),
+            "the Pulse versioned setup asset should be accepted");
+        Assert(!ReleaseSecurity.IsExpectedSetupAsset(
+            "ApexSenseBridge-Pulse-Setup-.exe", pulseUrl),
+            "an empty Pulse setup version must be rejected");
         Assert(!ReleaseSecurity.IsExpectedSetupAsset(
             "ApexSenseBridgeTray.exe", officialUrl),
             "a different release executable must be rejected");
@@ -132,12 +161,19 @@ internal static class TrayLearningTests
             "a setup asset from another repository must be rejected");
         Assert(!ReleaseSecurity.IsExpectedSetupAsset(
             "ApexSenseBridge-Setup.exe",
-            "http://github.com/ReynArts/ApexSenseBridge/releases/download/v0.6.3/ApexSenseBridge-Setup.exe"),
+            "http://github.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v0.6.3/ApexSenseBridge-Setup.exe"),
             "an insecure download URL must be rejected");
         Assert(!ReleaseSecurity.IsExpectedSetupAsset(
             "ApexSenseBridge-Setup.exe",
-            "https://github.com.evil.example/ReynArts/ApexSenseBridge/releases/download/v0.6.3/ApexSenseBridge-Setup.exe"),
+            "https://github.com.evil.example/Zey0829/ApexSenseBridge-Pulse/releases/download/v0.6.3/ApexSenseBridge-Setup.exe"),
             "a lookalike GitHub host must be rejected");
+        Assert(ReleaseSecurity.IsPulseSetupDownloadUrl(pulseUrl),
+            "a Pulse versioned setup URL should be allowed for the unsigned Pulse policy");
+        Assert(!ReleaseSecurity.IsPulseSetupDownloadUrl(officialUrl),
+            "the legacy setup URL must not use the unsigned Pulse policy");
+        Assert(!ReleaseSecurity.IsPulseSetupDownloadUrl(
+            "https://github.com/SomeoneElse/ApexSenseBridge/releases/download/v1.3.0-pulse/ApexSenseBridge-Pulse-Setup-1.3.0-pulse.exe"),
+            "a Pulse-named asset from another repository must be rejected");
     }
 
     private static void TestUpdateLaunchPolicy()
@@ -145,7 +181,9 @@ internal static class TrayLearningTests
         Assert(UpdateLaunchPolicy.NormalizeVersion("v1.2.3") == "1.2.3" &&
                UpdateLaunchPolicy.NormalizeVersion("1.2.3.4") == "1.2.3" &&
                UpdateLaunchPolicy.NormalizeVersion("1.2") == "1.2.0" &&
-               UpdateLaunchPolicy.NormalizeVersion(" V2.0.1 ") == "2.0.1",
+               UpdateLaunchPolicy.NormalizeVersion(" V2.0.1 ") == "2.0.1" &&
+               UpdateLaunchPolicy.NormalizeVersion("v1.3.0-pulse") == "1.3.0" &&
+               UpdateLaunchPolicy.NormalizeVersion("1.3.0-PULSE") == "1.3.0",
             "release versions must normalize to Major.Minor.Build");
         Assert(UpdateLaunchPolicy.NormalizeVersion(null) == null &&
                UpdateLaunchPolicy.NormalizeVersion("") == null &&
@@ -158,7 +196,7 @@ internal static class TrayLearningTests
                !UpdateLaunchPolicy.IsSameOrNewer("garbage", "1.2.0"),
             "version ordering for the update marker is wrong");
 
-        const string url = "https://github.com/ReynArts/ApexSenseBridge/releases/download/v1.2.0/ApexSenseBridge-Update.zip";
+        const string url = "https://github.com/Zey0829/ApexSenseBridge-Pulse/releases/download/v1.2.0/ApexSenseBridge-Update.zip";
         Assert(UpdateLaunchPolicy.ShouldTryPackage(url, "1.2.0", null, true, true),
             "a usable package with the updater and engine present must be tried");
         Assert(!UpdateLaunchPolicy.ShouldTryPackage(null, "1.2.0", null, true, true) &&
@@ -1231,6 +1269,104 @@ internal static class TrayLearningTests
             "Only the rate may differ between enabled and disabled session launches.");
     }
 
+    private static void TestStickTouchpadSettings()
+    {
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var settings = serializer.Deserialize<TraySettings>("{}");
+        Assert(settings.StickTouchpadMode == "off" && settings.StickTouchpadButton == "FN",
+            "The stick touchpad is not off with the FN button by default.");
+        Assert(TraySettings.NormalizeChoice("RIGHT", TraySettings.StickTouchpadModes) == "right" &&
+               TraySettings.NormalizeChoice("junk --stop", TraySettings.StickTouchpadModes) == "off" &&
+               TraySettings.NormalizeChoice(null, TraySettings.StickTouchpadButtons) == "FN" &&
+               TraySettings.NextChoice("split", TraySettings.StickTouchpadModes) == "off" &&
+               TraySettings.NextChoice("off", TraySettings.StickTouchpadModes) == "right",
+            "Stick touchpad choices are not normalized or cycled correctly.");
+        Assert(!BridgeArguments.Build("none", true, 12, false, 0, stickTouchpadMode: "off", stickTouchpadButton: "FN")
+                   .Contains("--touchpad-stick"), "A disabled stick touchpad still reached the engine.");
+        Assert(BridgeArguments.Build("none", true, 12, false, 0, stickTouchpadMode: "right", stickTouchpadButton: "LM")
+                   .Contains("--touchpad-stick-mode right --touchpad-stick-buttons LM"),
+            "The stick touchpad settings did not reach the engine.");
+    }
+
+    private static void TestAudioRoutingSettings()
+    {
+        const string outputId = "{0.0.0.00000000}.{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}";
+        const string microphoneId = "{0.0.1.00000000}.{11111111-2222-3333-4444-555555555555}";
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var settings = new TraySettings();
+        Assert(!settings.SpeakerAudioRoutingEnabled && settings.SpeakerAudioOutputDeviceId == string.Empty &&
+               settings.SpeakerAudioGainPercent == 100 && !settings.MicrophoneAudioRoutingEnabled &&
+               settings.MicrophoneAudioDeviceId == string.Empty,
+            "The audio routing defaults changed.");
+        Assert(!BridgeArguments.Build("none", true, 12, false, 0).Contains("--audio-routing") &&
+               !BridgeArguments.Build("none", true, 12, false, 0).Contains("--microphone-routing"),
+            "Default arguments enabled audio routing.");
+
+        var arguments = BridgeArguments.Build(
+            "none", true, 12, false, 0, speakerAudioRouting: true,
+            speakerAudioOutputDeviceId: outputId, speakerAudioGainPercent: 175,
+            microphoneAudioRouting: true, microphoneAudioDeviceId: microphoneId);
+        Assert(arguments.Contains("--audio-routing --audio-output " + outputId + " --audio-gain 175") &&
+               arguments.Contains("--microphone-routing --microphone-device " + microphoneId),
+            "Audio routing settings did not reach the engine arguments.");
+        var defaultOutput = BridgeArguments.Build(
+            "none", true, 12, false, 0, speakerAudioRouting: true, speakerAudioGainPercent: 50);
+        Assert(defaultOutput.Contains("--audio-routing --audio-gain 50") &&
+               !defaultOutput.Contains("--audio-output"),
+            "Following the Windows default output added a concrete endpoint.");
+        var defaultMicrophone = BridgeArguments.Build(
+            "none", true, 12, false, 0, microphoneAudioRouting: true);
+        Assert(defaultMicrophone.Contains("--microphone-routing") &&
+               !defaultMicrophone.Contains("--microphone-device"),
+            "Following the Windows default microphone added a concrete endpoint.");
+        Assert(BridgeArguments.Build(
+                   "none", true, 12, false, 0, speakerAudioRouting: true,
+                   speakerAudioGainPercent: 999).Contains("--audio-gain 200"),
+            "Audio gain was not bounded.");
+        Assert(!BridgeArguments.Build(
+                    "none", true, 12, false, 0, speakerAudioRouting: true,
+                    speakerAudioOutputDeviceId: "bad endpoint id").Contains("--audio-output") &&
+               !BridgeArguments.Build(
+                    "none", true, 12, false, 0, microphoneAudioRouting: true,
+                    microphoneAudioDeviceId: "bad\"endpoint").Contains("--microphone-device"),
+            "An unsafe endpoint id reached the engine arguments.");
+
+        settings.SpeakerAudioRoutingEnabled = true;
+        settings.SpeakerAudioOutputDeviceId = outputId;
+        settings.SpeakerAudioGainPercent = 175;
+        settings.MicrophoneAudioRoutingEnabled = true;
+        settings.MicrophoneAudioDeviceId = microphoneId;
+        var restored = serializer.Deserialize<TraySettings>(serializer.Serialize(settings));
+        Assert(restored.SpeakerAudioRoutingEnabled && restored.SpeakerAudioOutputDeviceId == outputId &&
+               restored.SpeakerAudioGainPercent == 175 && restored.MicrophoneAudioRoutingEnabled &&
+               restored.MicrophoneAudioDeviceId == microphoneId,
+            "Audio routing settings did not survive serialization.");
+        var legacy = serializer.Deserialize<TraySettings>("{\"AutoDetectGames\":true}");
+        Assert(!legacy.SpeakerAudioRoutingEnabled && !legacy.MicrophoneAudioRoutingEnabled &&
+               legacy.SpeakerAudioGainPercent == 100 &&
+               legacy.SpeakerAudioOutputDeviceId == string.Empty &&
+               legacy.MicrophoneAudioDeviceId == string.Empty,
+            "Legacy settings changed the audio routing defaults.");
+
+        var builder = typeof(EngineSessionManager).GetMethod("BuildArguments", BindingFlags.Static | BindingFlags.NonPublic);
+        var launch = (string)builder.Invoke(null, new object[] { "standard", settings, 2, "Alpha" });
+        Assert(launch.Contains("--audio-routing --audio-output " + outputId + " --audio-gain 175") &&
+               launch.Contains("--microphone-routing --microphone-device " + microphoneId),
+            "The Tray session launch dropped the audio routing settings.");
+
+        var snapshot = AudioDeviceService.Parse(
+            "{\"playback\":[{\"id\":\"p1\",\"name\":\"Speakers\",\"is_default\":true}," +
+            "{\"id\":\"p2\",\"name\":\"Headset\",\"is_default\":false}]," +
+            "\"recording\":[{\"id\":\"m1\",\"name\":\"Microphone\",\"is_default\":true}]}");
+        Assert(snapshot.Error == null && snapshot.Playback.Count == 2 && snapshot.Recording.Count == 1 &&
+               snapshot.Playback[0].IsDefault && snapshot.Playback[1].Name == "Headset" &&
+               snapshot.Recording[0].Id == "m1",
+            "The audio device listing was not parsed.");
+        var malformed = AudioDeviceService.Parse("not json");
+        Assert(!string.IsNullOrEmpty(malformed.Error),
+            "Malformed audio device JSON was accepted.");
+    }
+
     private static void TestApex6Rate2kHzLocalization()
     {
         var root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."));
@@ -1319,6 +1455,673 @@ internal static class TrayLearningTests
             "The settings window does not expose the Pulse switches.");
     }
 
+    private static void TestPulseTelemetryRouteModel()
+    {
+        var defaults = new PulseTelemetryRoute();
+        Assert(!defaults.Enabled && defaults.Executables != null && defaults.Executables.Count == 0 &&
+               defaults.Exclusions != null && defaults.Exclusions.Count == 0 && defaults.TopGear == 0 &&
+               defaults.UdpPort == 5301 && defaults.RedlinePercent == 92 && defaults.RedlineReleasePercent == 85,
+            "The Pulse telemetry defaults changed.");
+
+        var route = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            Executables = new List<string> { "ForzaHorizon4.exe", "ForzaHorizon5", "forza_gaming.desktop.x64_release_final.exe" },
+            UdpPort = 5301,
+            RedlinePercent = 92,
+            RedlineReleasePercent = 85
+        };
+        Assert(route.Matches("ForzaHorizon5.exe", "ForzaHorizon5"),
+            "A telemetry route entry without .exe did not match the executable.");
+        Assert(route.Matches("forzahorizon5.EXE", "forzahorizon5"),
+            "Telemetry route matching was not case-insensitive.");
+        Assert(route.Matches("Whatever.exe", "ForzaHorizon4"),
+            "A telemetry route entry with .exe did not match the executable title.");
+        Assert(route.Matches("forza_gaming.desktop.x64_release_final.exe", "forza_gaming.desktop.x64_release_final"),
+            "The telemetry route did not match Forza Motorsport.");
+        Assert(!route.Matches("ForzaHorizon6.exe", "ForzaHorizon6"),
+            "The telemetry route matched an unlisted Forza title.");
+        Assert(!route.Matches("Other.exe", "Other") && !route.Matches(null, null) && !route.Matches("", ""),
+            "The telemetry route matched an unrelated process.");
+        Assert(!new PulseTelemetryRoute().Matches("ForzaHorizon5.exe", "ForzaHorizon5"),
+            "A default disabled route matched a Forza executable.");
+
+        var pathRoute = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            Executables = new List<string>
+            {
+                "\"C:\\Games\\Forza Horizon 5\\ForzaHorizon5.exe\"",
+                "D:\\Games\\FM\\forza_steamworks_release_final.exe"
+            }
+        };
+        Assert(pathRoute.Matches("ForzaHorizon5.exe", "whatever") &&
+               pathRoute.Matches("whatever.exe", "forza_steamworks_release_final") &&
+               !pathRoute.Matches("ForzaHorizon5Other.exe", "ForzaHorizon5Other"),
+            "Telemetry route executable paths were not normalized with Path.GetFileName.");
+
+        var stateJson = "{\"auto_excluded\":[\"X\"],\"telemetry\":{\"enabled\":true," +
+            "\"executables\":[\"ForzaHorizon5.exe\",\"forza_gaming.desktop.x64_release_final.exe\",\"forza_steamworks_release_final.exe\"],\"udp_port\":5302," +
+            "\"redline_percent\":90,\"redline_release_percent\":80}}";
+        var parsed = PulseTelemetryRoute.ParsePulseTelemetry(stateJson);
+        Assert(parsed.Enabled && parsed.Executables.Count == 3 && parsed.Executables[0] == "ForzaHorizon5.exe" &&
+               parsed.Matches("forza_gaming.desktop.x64_release_final.exe", null) &&
+               parsed.Matches("forza_steamworks_release_final.exe", "Forza Motorsport") &&
+               parsed.UdpPort == 5302 && parsed.RedlinePercent == 90 && parsed.RedlineReleasePercent == 80,
+            "The pulse_state telemetry block or real Forza Motorsport process names were not parsed/matched.");
+
+        foreach (var bad in new[] { null, "", "not json", "{}", "{\"auto_excluded\":[\"X\"]}" })
+        {
+            var fallback = PulseTelemetryRoute.ParsePulseTelemetry(bad);
+            Assert(!fallback.Enabled && fallback.Executables != null && fallback.Executables.Count == 0 &&
+                   fallback.UdpPort == 5301 && fallback.RedlinePercent == 92 && fallback.RedlineReleasePercent == 85,
+                "Missing/corrupt pulse telemetry state did not fall back to disabled defaults: " + (bad ?? "null"));
+        }
+        var invalid = PulseTelemetryRoute.ParsePulseTelemetry(
+            "{\"telemetry\":{\"enabled\":\"yes\",\"executables\":\"Forza.exe\",\"udp_port\":99999," +
+            "\"redline_percent\":150,\"redline_release_percent\":-3}}");
+        Assert(!invalid.Enabled && invalid.Executables.Count == 0 && invalid.UdpPort == 5301 &&
+               invalid.RedlinePercent == 92 && invalid.RedlineReleasePercent == 85,
+            "Invalid pulse telemetry values were accepted.");
+        var inverted = PulseTelemetryRoute.ParsePulseTelemetry(
+            "{\"telemetry\":{\"enabled\":true,\"executables\":[\"A.exe\"],\"udp_port\":5301," +
+            "\"redline_percent\":80,\"redline_release_percent\":90}}");
+        Assert(inverted.RedlinePercent == 80 && inverted.RedlineReleasePercent == 80,
+            "The redline release threshold was not clamped to the redline threshold.");
+
+        var extended = PulseTelemetryRoute.ParsePulseTelemetry(
+            "{\"telemetry\":{\"enabled\":true,\"executables\":[\"C:\\\\Games\\\\Forza\\\\ForzaHorizon5.exe\"]," +
+            "\"exclusions\":[\"ForzaHorizon5.exe\",\"ForzaHorizon5\",\"Forza Horizon 5\",\"1551360\"]," +
+            "\"udp_port\":5301,\"redline_percent\":92,\"redline_release_percent\":85,\"top_gear\":7}}");
+        Assert(extended.TopGear == 7 && extended.Exclusions.Count == 4 &&
+               extended.Exclusions.Contains("ForzaHorizon5.exe") &&
+               extended.Exclusions.Contains("Forza Horizon 5") &&
+               extended.Exclusions.Contains("1551360") &&
+               extended.Matches("ForzaHorizon5.exe", null),
+            "The pulse_state telemetry exclusions or top_gear were not parsed.");
+        foreach (var badGear in new[] { "13", "-1", "\"x\"" })
+        {
+            var badTop = PulseTelemetryRoute.ParsePulseTelemetry(
+                "{\"telemetry\":{\"enabled\":true,\"executables\":[\"A.exe\"],\"top_gear\":" + badGear + "}}");
+            Assert(badTop.TopGear == 0, "An out-of-range top_gear was accepted: " + badGear);
+        }
+    }
+
+    private static void TestPulseTelemetrySettings()
+    {
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var defaults = new TraySettings();
+        Assert(defaults.PulseTelemetryRouting, "PulseTelemetryRouting defaults to true.");
+        Assert(serializer.Deserialize<TraySettings>("{}").PulseTelemetryRouting &&
+               serializer.Deserialize<TraySettings>("{\"PulseAutoRouting\":true}").PulseTelemetryRouting,
+            "Legacy settings without PulseTelemetryRouting did not default to true.");
+        Assert(!serializer.Deserialize<TraySettings>("{\"PulseTelemetryRouting\":false}").PulseTelemetryRouting,
+            "PulseTelemetryRouting false did not survive deserialization.");
+        Assert(serializer.Serialize(defaults).Contains("\"PulseTelemetryRouting\":true"),
+            "PulseTelemetryRouting is not persisted.");
+
+        var settings = new TraySettings();
+        settings.ExcludedGames = new List<string> { "UserGame" };
+        var exes = new List<string> { "ForzaHorizon5.exe", "ForzaMotorsport" };
+        settings.SetPulseTelemetryRouting(false, exes);
+        Assert(!settings.PulseTelemetryRouting &&
+               settings.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               settings.ExcludedGames.Contains("ForzaHorizon5") &&
+               settings.ExcludedGames.Contains("ForzaMotorsport") &&
+               settings.ExcludedGames.Contains("UserGame"),
+            "Turning telemetry routing off did not add both executable aliases and keep user exclusions.");
+        settings.SetPulseTelemetryRouting(true, exes);
+        Assert(settings.PulseTelemetryRouting &&
+               !settings.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               !settings.ExcludedGames.Contains("ForzaHorizon5") &&
+               !settings.ExcludedGames.Contains("ForzaMotorsport") &&
+               settings.ExcludedGames.Contains("UserGame"),
+            "Turning telemetry routing on did not remove only the managed Forza exclusions.");
+        settings.SetPulseTelemetryRouting(false, null);
+        Assert(!settings.PulseTelemetryRouting && settings.ExcludedGames.Contains("UserGame"),
+            "Toggling telemetry routing without a route list disturbed user exclusions.");
+
+        var aliasSettings = new TraySettings();
+        aliasSettings.ExcludedGames = new List<string> { "UserGame" };
+        var managed = new List<string> { "ForzaHorizon5.exe", "ForzaHorizon5", "Forza Horizon 5", "1551360" };
+        aliasSettings.SetPulseTelemetryRouting(false, new List<string> { "ForzaHorizon5.exe" }, managed);
+        Assert(!aliasSettings.PulseTelemetryRouting &&
+               aliasSettings.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               aliasSettings.ExcludedGames.Contains("ForzaHorizon5") &&
+               aliasSettings.ExcludedGames.Contains("Forza Horizon 5") &&
+               aliasSettings.ExcludedGames.Contains("1551360") &&
+               aliasSettings.ExcludedGames.Contains("UserGame"),
+            "Turning telemetry routing off did not add the managed exclusion aliases.");
+        aliasSettings.SetPulseTelemetryRouting(true, new List<string> { "ForzaHorizon5.exe" }, managed);
+        Assert(aliasSettings.PulseTelemetryRouting && aliasSettings.ExcludedGames.Count == 1 &&
+               aliasSettings.ExcludedGames.Contains("UserGame"),
+            "Turning telemetry routing on did not remove all passed aliases while preserving user exclusions.");
+        aliasSettings.SetPulseTelemetryRouting(false, new List<string> { "ForzaHorizon5.exe" }, managed);
+        Assert(aliasSettings.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               aliasSettings.ExcludedGames.Contains("Forza Horizon 5") &&
+               aliasSettings.ExcludedGames.Contains("UserGame"),
+            "Turning telemetry routing off again did not restore the managed alias exclusions.");
+        settings.SetPulseAutoRouting(true, new List<string> { "AutoGame" });
+        Assert(settings.PulseAutoRouting && settings.ExcludedGames.Contains("AutoGame") &&
+               settings.ExcludedGames.Contains("UserGame"),
+            "SetPulseAutoRouting on behavior changed.");
+        settings.SetPulseAutoRouting(false, new List<string> { "AutoGame" });
+        Assert(!settings.PulseAutoRouting && !settings.ExcludedGames.Contains("AutoGame") &&
+               settings.ExcludedGames.Contains("UserGame"),
+            "SetPulseAutoRouting off behavior changed.");
+
+        var stale = new TraySettings();
+        stale.PulseTelemetryRouting = false;
+        stale.PulseAutoRouting = true;
+        stale.ExcludedGames = new List<string> { "ForzaHorizon5.exe", "Forza Horizon 5", "1551360", "UserGame" };
+        var telemetryRoute = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            Executables = new List<string> { "ForzaHorizon5.exe" },
+            Exclusions = new List<string> { "ForzaHorizon5.exe", "Forza Horizon 5", "1551360" }
+        };
+        stale.SetPulseTelemetryRouting(true, telemetryRoute.Executables, telemetryRoute.Exclusions, telemetryRoute.Enabled);
+        Assert(stale.PulseTelemetryRouting && !stale.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               !stale.ExcludedGames.Contains("Forza Horizon 5") && !stale.ExcludedGames.Contains("1551360") &&
+               stale.ExcludedGames.Contains("UserGame"),
+            "Enabling telemetry did not clear managed Forza aliases while preserving user exclusions.");
+        stale.PulseAutoRouting = false;
+        stale.SetPulseAutoRouting(true,
+            new List<string> { "ForzaHorizon5.exe", "Forza Horizon 5", "1551360", "AutoGame" },
+            telemetryRoute);
+        Assert(stale.PulseAutoRouting && !stale.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               !stale.ExcludedGames.Contains("Forza Horizon 5") && !stale.ExcludedGames.Contains("1551360") &&
+               stale.ExcludedGames.Contains("AutoGame") && stale.ExcludedGames.Contains("UserGame"),
+            "Enabling automatic routing re-added stale telemetry aliases from auto_excluded.");
+
+        var disabledRoute = new TraySettings();
+        disabledRoute.PulseTelemetryRouting = false;
+        disabledRoute.ExcludedGames = new List<string> { "ForzaHorizon5.exe", "Forza Horizon 5", "UserGame" };
+        disabledRoute.SetPulseTelemetryRouting(true, telemetryRoute.Executables, telemetryRoute.Exclusions, false);
+        Assert(disabledRoute.PulseTelemetryRouting && disabledRoute.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               disabledRoute.ExcludedGames.Contains("Forza Horizon 5") && disabledRoute.ExcludedGames.Contains("UserGame"),
+            "Enabling the telemetry switch removed official-route exclusions while telemetry_enabled was false.");
+
+        var pausedGate = new TraySettings();
+        pausedGate.AutoDetectGames = false;
+        pausedGate.PulseTelemetryRouting = false;
+        pausedGate.ExcludedGames = new List<string> { "ForzaHorizon5.exe", "UserGame" };
+        pausedGate.SetPulseTelemetryRouting(true, telemetryRoute.Executables, telemetryRoute.Exclusions, true);
+        Assert(pausedGate.PulseTelemetryRouting && pausedGate.ExcludedGames.Contains("ForzaHorizon5.exe") &&
+               pausedGate.ExcludedGames.Contains("UserGame"),
+            "Enabling the telemetry switch removed exclusions while the telemetry gate was paused.");
+    }
+
+    private static void TestPulseTelemetryArguments()
+    {
+        Assert(BridgeArguments.BuildTelemetry(5301, 92, 85) ==
+               "forza-telemetry --port 5301 --redline-percent 92 --redline-release-percent 85 --grip on",
+            "The default forza-telemetry arguments changed.");
+        Assert(BridgeArguments.BuildTelemetry(0, 150, 99, false) ==
+               "forza-telemetry --port 5301 --redline-percent 100 --redline-release-percent 99 --grip off",
+            "The forza-telemetry port clamp, redline clamp or grip switch changed.");
+        Assert(BridgeArguments.BuildTelemetry(5302, 90, 95) ==
+               "forza-telemetry --port 5302 --redline-percent 90 --redline-release-percent 90 --grip on",
+            "The forza-telemetry release threshold was not clamped to the redline threshold.");
+
+        var route = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            UdpPort = 5303,
+            RedlinePercent = 95,
+            RedlineReleasePercent = 88
+        };
+        Assert(EngineSessionManager.BuildTelemetryArguments(route) ==
+               "forza-telemetry --port 5303 --redline-percent 95 --redline-release-percent 88 --grip on",
+            "The Tray telemetry argument builder did not follow the route.");
+        Assert(EngineSessionManager.BuildTelemetryArguments(null) ==
+               "forza-telemetry --port 5301 --redline-percent 92 --redline-release-percent 85 --grip on",
+            "The Tray telemetry argument builder lost its fallback defaults.");
+        Assert(EngineSessionManager.BuildTelemetryArguments(route).IndexOf("--controller-calibration", StringComparison.Ordinal) < 0,
+            "The telemetry command appended DualSense controller calibration.");
+        var buildArguments = typeof(EngineSessionManager).GetMethod("BuildArguments", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert(buildArguments != null && buildArguments.GetParameters().Length == 4,
+            "BuildArguments no longer has a single 4-parameter overload.");
+
+        var gearRoute = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            UdpPort = 5303,
+            RedlinePercent = 95,
+            RedlineReleasePercent = 88,
+            TopGear = 6
+        };
+        Assert(EngineSessionManager.BuildTelemetryArguments(gearRoute) ==
+               "forza-telemetry --port 5303 --redline-percent 95 --redline-release-percent 88 --grip on --top-gear 6",
+            "The telemetry top-gear argument was not appended when configured.");
+        Assert(EngineSessionManager.BuildTelemetryArguments(route).IndexOf("--top-gear", StringComparison.Ordinal) < 0,
+            "The telemetry command appended --top-gear for the disabled default.");
+
+        var gripFallback = new TraySettings();
+        gripFallback.GetControllerCalibration("apex5").EnableRumble = false;
+        Assert(EngineSessionManager.BuildTelemetryArguments(route, gripFallback) ==
+               "forza-telemetry --port 5303 --redline-percent 95 --redline-release-percent 88 --grip off",
+            "The telemetry grip did not follow the fallback APEX 5 calibration.");
+        gripFallback.SelectedControllerKey = @"\\?\hid#vid_1234&pid_0000#unknown";
+        Assert(EngineSessionManager.BuildTelemetryArguments(route, gripFallback).Contains("--grip off"),
+            "An unidentifiable selected controller key did not fall back to the APEX 5 calibration.");
+
+        var gripByKey = new TraySettings();
+        gripByKey.ControllerCalibrations = new Dictionary<string, ControllerCalibration>
+        {
+            { "apex5", new ControllerCalibration { EnableRumble = true } },
+            { "apex6", new ControllerCalibration { EnableRumble = false } },
+            { "apex4", new ControllerCalibration { EnableRumble = true } }
+        };
+        gripByKey.SelectedControllerKey = @"\\?\hid#vid_37d7&pid_2502&mi_02#8&1&0&0000#{4d1e55b2}";
+        Assert(EngineSessionManager.BuildTelemetryArguments(gearRoute, gripByKey) ==
+               "forza-telemetry --port 5303 --redline-percent 95 --redline-release-percent 88 --grip off --top-gear 6",
+            "The telemetry grip did not follow the selected APEX 6 calibration.");
+        gripByKey.SelectedControllerKey = @"\\?\hid#vid_04b4&pid_2412&mi_02#7&1&0&0000#{4d1e55b2}";
+        Assert(EngineSessionManager.BuildTelemetryArguments(gearRoute, gripByKey).Contains("--grip on --top-gear 6"),
+            "The telemetry grip did not follow the selected APEX 4 calibration.");
+        gripByKey.SelectedControllerKey = @"\\?\hid#vid_37d7&pid_2401&mi_02&col03#8&1&0&0002#{4d1e55b2}";
+        Assert(EngineSessionManager.BuildTelemetryArguments(gearRoute, gripByKey).Contains("--grip on --top-gear 6"),
+            "The telemetry grip did not follow the selected APEX 5 calibration.");
+
+        var single = new List<DetectedController>
+        {
+            new DetectedController { Key = @"\\?\hid#single-apex4", Model = "apex4" }
+        };
+        Assert(ControllerSelection.DefaultKeyToPersist(null, single, single[0]) == @"\\?\hid#single-apex4",
+            "A single controller did not persist its key for model calibration.");
+        Assert(ControllerSelection.DefaultKeyToPersist(single[0].Key, single, single[0]) == null,
+            "An already selected controller was overwritten.");
+        var notApex = new List<DetectedController>
+        {
+            new DetectedController { Key = @"\\?\hid#other", Model = "unknown" }
+        };
+        Assert(ControllerSelection.DefaultKeyToPersist(null, notApex, notApex[0]) == null,
+            "A non-APEX controller key was persisted.");
+        Assert(ControllerSelection.DefaultKeyToPersist(null, new List<DetectedController>(), null) == null,
+            "An empty controller list produced a key.");
+    }
+
+    private static void TestPulseTelemetrySessionStart()
+    {
+        var executable = Assembly.GetExecutingAssembly().Location;
+        var settings = new TraySettings();
+        var route = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            UdpPort = 5301,
+            RedlinePercent = 92,
+            RedlineReleasePercent = 85
+        };
+        const string expected = "forza-telemetry --port 5301 --redline-percent 92 --redline-release-percent 85 --grip on";
+
+        var logs = new List<string>();
+        var manager = new EngineSessionManager(() => executable,
+            "Local\\ASB.TelemetryStart." + Guid.NewGuid().ToString("N"), () => false);
+        manager.LogMessage += message => { lock (logs) logs.Add(message); };
+        try
+        {
+            string error;
+            int exitCode;
+            Assert(manager.StartSession("Forza Horizon 5", "standard", settings, 0, route, out error, out exitCode),
+                "The telemetry session did not start: " + error);
+            var text = string.Join("\n", logs.ToArray());
+            Assert(text.Contains(expected),
+                "The telemetry session did not pass the forza-telemetry command.");
+            Assert(!text.Contains("--controller-calibration") && !text.Contains("bridge-triggers"),
+                "The telemetry session appended bridge-triggers or controller calibration.");
+            Assert(manager.IsSessionActive, "The telemetry session was not registered as active.");
+            manager.StopSession("Telemetry start test");
+        }
+        finally { manager.Dispose(); }
+
+        // A disabled route must fall back to the bridge-triggers command.
+        var disabledLogs = new List<string>();
+        var disabledManager = new EngineSessionManager(() => executable,
+            "Local\\ASB.TelemetryDisabled." + Guid.NewGuid().ToString("N"), () => false);
+        disabledManager.LogMessage += message => { lock (disabledLogs) disabledLogs.Add(message); };
+        try
+        {
+            string error;
+            Assert(disabledManager.StartSession("Forza Horizon 5", "standard", settings, 0,
+                    new PulseTelemetryRoute { Enabled = false, UdpPort = 5301, RedlinePercent = 92, RedlineReleasePercent = 85 },
+                    out error),
+                "The fallback session did not start: " + error);
+            var text = string.Join("\n", disabledLogs.ToArray());
+            Assert(text.Contains("bridge-triggers") && !text.Contains("forza-telemetry"),
+                "A disabled telemetry route did not fall back to bridge-triggers.");
+            disabledManager.StopSession("Telemetry disabled test");
+        }
+        finally { disabledManager.Dispose(); }
+
+        // A configured session passes calibrated grip and top gear to the engine.
+        var configuredLogs = new List<string>();
+        var configuredSettings = new TraySettings();
+        configuredSettings.GetControllerCalibration("apex5").EnableRumble = false;
+        var configuredRoute = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            UdpPort = 5310,
+            RedlinePercent = 92,
+            RedlineReleasePercent = 85,
+            TopGear = 6
+        };
+        var configuredManager = new EngineSessionManager(() => executable,
+            "Local\\ASB.TelemetryConfigured." + Guid.NewGuid().ToString("N"), () => false);
+        configuredManager.LogMessage += message => { lock (configuredLogs) configuredLogs.Add(message); };
+        try
+        {
+            string error;
+            Assert(configuredManager.StartSession("Forza Horizon 5", "standard", configuredSettings, 0, configuredRoute, out error),
+                "The configured telemetry session did not start: " + error);
+            var text = string.Join("\n", configuredLogs.ToArray());
+            Assert(text.Contains("forza-telemetry --port 5310 --redline-percent 92 --redline-release-percent 85 --grip off --top-gear 6"),
+                "StartSessionCore did not pass the controller calibration grip or top gear.");
+            configuredManager.StopSession("Telemetry configured test");
+        }
+        finally { configuredManager.Dispose(); }
+
+        // Recovery keeps the telemetry port/thresholds/top gear and ResumeSession reuses them.
+        var resumeLogs = new List<string>();
+        var resumeManager = new EngineSessionManager(() => executable,
+            "Local\\ASB.TelemetryResume." + Guid.NewGuid().ToString("N"), () => false);
+        resumeManager.LogMessage += message => { lock (resumeLogs) resumeLogs.Add(message); };
+        try
+        {
+            var resumeRoute = new PulseTelemetryRoute
+            {
+                Enabled = true,
+                UdpPort = 5301,
+                RedlinePercent = 92,
+                RedlineReleasePercent = 85,
+                TopGear = 6
+            };
+            var state = (SessionRecoveryState)typeof(EngineSessionManager)
+                .GetField("recovery", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(resumeManager);
+            state.Offer("Forza Horizon 5", "standard", 0, 1, 15, "Tray", resumeRoute);
+            Assert(state.TelemetryEnabled && state.TelemetryUdpPort == 5301 &&
+                   state.TelemetryRedlinePercent == 92 && state.TelemetryRedlineReleasePercent == 85 &&
+                   state.TelemetryTopGear == 6 && state.TelemetryRoute.TopGear == 6,
+                "Recovery did not record the telemetry port/thresholds/top gear.");
+            string error;
+            Assert(resumeManager.ResumeSession(settings, out error), "Telemetry recovery did not start: " + error);
+            var text = string.Join("\n", resumeLogs.ToArray());
+            Assert(text.Contains(expected + " --top-gear 6"), "ResumeSession lost the telemetry route or top gear.");
+            resumeManager.StopSession("Telemetry resume test");
+            var after = (SessionRecoveryState)typeof(EngineSessionManager)
+                .GetField("recovery", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(resumeManager);
+            Assert(!after.TelemetryEnabled && after.TelemetryTopGear == 0 && !after.BlocksAutomaticActivation,
+                "StopSession did not clear the recovery telemetry state.");
+        }
+        finally { resumeManager.Dispose(); }
+
+        // RetryLastStart keeps the telemetry route after a failed engine lookup.
+        var retryLogs = new List<string>();
+        int attempts = 0;
+        var retryManager = new EngineSessionManager(
+            () => { attempts++; return attempts == 1 ? null : executable; },
+            "Local\\ASB.TelemetryRetry." + Guid.NewGuid().ToString("N"), () => false);
+        retryManager.LogMessage += message => { lock (retryLogs) retryLogs.Add(message); };
+        try
+        {
+            string error;
+            Assert(!retryManager.StartSession("Forza Horizon 5", "standard", settings, 0, route, out error),
+                "A missing engine path unexpectedly started a session.");
+            Assert(retryManager.RetryLastStart(settings, out error), "Telemetry retry did not start: " + error);
+            var text = string.Join("\n", retryLogs.ToArray());
+            Assert(text.Contains(expected), "RetryLastStart lost the telemetry route.");
+            retryManager.StopSession("Telemetry retry test");
+        }
+        finally { retryManager.Dispose(); }
+    }
+
+    private static void TestPulseTelemetryDetectionBranch()
+    {
+        const string json = "{\"games\":[" +
+            "{\"title\":\"Forza Horizon 5\",\"normalized\":\"forzahorizon5\",\"profile\":\"standard\"," +
+            "\"adaptiveTriggers\":true,\"adaptiveTriggersManualFix\":true,\"hapticFeedback\":true," +
+            "\"hapticFeedbackManualFix\":true,\"requiresManualFix\":true," +
+            "\"manualFixUrl\":\"https://www.pcgamingwiki.com/wiki/Forza_Horizon_5\"," +
+            "\"steamAppId\":1551360,\"steamAppIdVerified\":true}," +
+            "{\"title\":\"Dying Light\",\"normalized\":\"dyinglight\",\"profile\":\"standard\"," +
+            "\"adaptiveTriggers\":true,\"adaptiveTriggersManualFix\":true,\"hapticFeedback\":true," +
+            "\"hapticFeedbackManualFix\":true,\"requiresManualFix\":true," +
+            "\"manualFixUrl\":\"https://www.pcgamingwiki.com/wiki/Dying_Light\"}]}";
+        var route = new PulseTelemetryRoute
+        {
+            Enabled = true,
+            Executables = new List<string>
+            {
+                "ForzaHorizon4.exe", "ForzaHorizon5.exe", "ForzaHorizon6.exe",
+                "forza_gaming.desktop.x64_release_final.exe", "forza_steamworks_release_final.exe",
+                "ForzaMotorsport7.exe", "UnknownRacer.exe"
+            },
+            UdpPort = 5301,
+            RedlinePercent = 92,
+            RedlineReleasePercent = 85
+        };
+        var gate = new TraySettings();
+        Assert(GameActivationPolicy.IsTelemetryActive(gate, route),
+            "The telemetry gate helper rejected an enabled route.");
+        Assert(GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5"),
+            "The telemetry route gate rejected an enabled Forza route.");
+        gate.AutoDetectGames = false;
+        Assert(!GameActivationPolicy.IsTelemetryActive(gate, route) &&
+               !GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5"),
+            "The telemetry gate helper ignored AutoDetectGames.");
+        gate.AutoDetectGames = true;
+        gate.PulseTelemetryRouting = false;
+        Assert(!GameActivationPolicy.IsTelemetryActive(gate, route) &&
+               !GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5"),
+            "The telemetry route gate ignored PulseTelemetryRouting.");
+        gate.PulseTelemetryRouting = true;
+        gate.PulseAutoRouting = false;
+        Assert(!GameActivationPolicy.IsTelemetryActive(gate, route) &&
+               !GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5"),
+            "The telemetry route gate ignored PulseAutoRouting.");
+        gate.PulseAutoRouting = true;
+        Assert(!GameActivationPolicy.IsTelemetryActive(gate, null) &&
+               !GameActivationPolicy.IsTelemetryActive(gate, new PulseTelemetryRoute { Enabled = true }),
+            "The telemetry gate helper accepted a missing route or empty executable list.");
+        Assert(!GameActivationPolicy.IsTelemetryRoute(gate, route, "DyingLightGame.exe", "DyingLightGame"),
+            "The telemetry route gate matched an unlisted game.");
+        Assert(GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5", "apex5") &&
+               GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5", "apex4"),
+            "The telemetry route gate rejected APEX 4/5 controllers.");
+        Assert(!GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5", "apex6") &&
+               !GameActivationPolicy.IsTelemetryRoute(gate, route, "ForzaHorizon5.exe", "ForzaHorizon5", "disconnected"),
+            "The telemetry route gate allowed a controller that forza-telemetry rejects.");
+
+        var catalog = CreateGameList(json);
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var check = typeof(ProcessMonitorService).GetMethod("CheckCandidateProcess", flags);
+        Assert(check != null && check.GetParameters().Length == 7,
+            "CheckCandidateProcess is no longer a 7-parameter method.");
+
+        var executable = Assembly.GetExecutingAssembly().Location;
+        var settings = new TraySettings();
+        int launchAttempts = 0;
+        var logs = new List<string>();
+        var manualFixWarnings = new List<string>();
+        var manager = new EngineSessionManager(
+            () => { launchAttempts++; return executable; },
+            "Local\\ASB.TelemetryDetect." + Guid.NewGuid().ToString("N"), () => false);
+        manager.LogMessage += message => { lock (logs) logs.Add(message); };
+        using (var monitor = new ProcessMonitorService(catalog, manager, null, settings, false, () => route))
+        {
+            try
+            {
+                monitor.ReportControllerStatus("apex5");
+                monitor.ManualFixRequired += game => manualFixWarnings.Add(game.Title);
+                var tracker = (GameProcessSessionTracker)typeof(ProcessMonitorService).GetField("processSession", flags).GetValue(monitor);
+
+                // 1. A manual-fix Forza title starts through the telemetry branch.
+                check.Invoke(monitor, new object[] { 4101u, "ForzaHorizon5.exe", @"C:\Games\Forza Horizon 5\ForzaHorizon5.exe", 0L, null, "test", false });
+                Assert(launchAttempts == 1 && manager.IsSessionActive && manager.ActiveGameTitle == "Forza Horizon 5",
+                    "A manual-fix Forza title did not start through the telemetry route.");
+                Assert(manualFixWarnings.Count == 0, "The telemetry branch did not bypass the manual-fix block.");
+                Assert(tracker.Contains(4101), "The telemetry branch did not track the detected game process.");
+                var text = string.Join("\n", logs.ToArray());
+                Assert(text.Contains("forza-telemetry --port 5301 --redline-percent 92 --redline-release-percent 85 --grip on") &&
+                       !text.Contains("--controller-calibration"),
+                    "The telemetry branch did not launch the forza-telemetry command.");
+                manager.StopSession("Telemetry detect test");
+                tracker.Clear();
+
+                // 1b. An APEX 6 controller must not enter the APEX 5 telemetry route.
+                monitor.ReportControllerStatus("apex6");
+                int apex6AttemptsBefore = launchAttempts;
+                int apex6WarningsBefore = manualFixWarnings.Count;
+                check.Invoke(monitor, new object[] { 4107u, "ForzaHorizon5.exe", @"C:\Games\Forza Horizon 5\ForzaHorizon5.exe", 0L, null, "test", false });
+                Assert(launchAttempts == apex6AttemptsBefore && manager.LastReason == "Loc_RefusedManualFix" &&
+                       manualFixWarnings.Count == apex6WarningsBefore + 1,
+                    "An APEX 6 controller still entered the Forza telemetry route.");
+                monitor.ReportControllerStatus("apex5");
+
+                // 2. Switching the Tray telemetry toggle off returns to the normal
+                // manual-fix refusal instead of launching the telemetry engine.
+                settings.PulseTelemetryRouting = false;
+                int attemptsBefore = launchAttempts;
+                int warningsBefore = manualFixWarnings.Count;
+                check.Invoke(monitor, new object[] { 4102u, "ForzaHorizon5.exe", @"C:\Games\Forza Horizon 5\ForzaHorizon5.exe", 0L, null, "test", false });
+                Assert(launchAttempts == attemptsBefore && manager.LastReason == "Loc_RefusedManualFix" &&
+                       manualFixWarnings.Count == warningsBefore + 1,
+                    "Turning PulseTelemetryRouting off did not fall back to the normal manual-fix path.");
+
+                // 3. A user exclusion refuses the telemetry route with the
+                // exclusion reason and never starts the engine.
+                settings.PulseTelemetryRouting = true;
+                settings.SetGameExcludedAliases("forzahorizon5", "Forza Horizon 5", true);
+                attemptsBefore = launchAttempts;
+                warningsBefore = manualFixWarnings.Count;
+                check.Invoke(monitor, new object[] { 4103u, "ForzaHorizon5.exe", @"C:\Games\Forza Horizon 5\ForzaHorizon5.exe", 0L, null, "test", false });
+                Assert(launchAttempts == attemptsBefore && manager.LastReason == "Loc_RefusedExcluded" &&
+                       manualFixWarnings.Count == warningsBefore,
+                    "A user exclusion did not refuse the telemetry route before activation.");
+                settings.SetGameExcludedAliases("forzahorizon5", "Forza Horizon 5", false);
+
+                // 4. An interrupted-session recovery block tracks the game
+                // lifetime without launching the engine.
+                var recovery = (SessionRecoveryState)typeof(EngineSessionManager).GetField("recovery", flags).GetValue(manager);
+                recovery.Offer("Forza Horizon 5", "standard", 0, 1, 15);
+                attemptsBefore = launchAttempts;
+                check.Invoke(monitor, new object[] { 4104u, "ForzaHorizon5.exe", @"C:\Games\Forza Horizon 5\ForzaHorizon5.exe", 0L, null, "test", false });
+                Assert(launchAttempts == attemptsBefore && manager.AutomaticActivationBlocked && tracker.Contains(4104),
+                    "Recovery blocking did not stop the telemetry route while tracking the interrupted game.");
+                manager.StopSession("Game closed");
+                tracker.Clear();
+
+                // 4b. An unknown telemetry executable (not in the catalogue) is still
+                // tracked during recovery so its process lifetime can be observed.
+                recovery.Offer("UnknownRacer", "standard", 0, 1, 15);
+                attemptsBefore = launchAttempts;
+                check.Invoke(monitor, new object[] { 4106u, "UnknownRacer.exe", @"C:\Games\UnknownRacer\UnknownRacer.exe", 0L, null, "test", false });
+                Assert(launchAttempts == attemptsBefore && manager.AutomaticActivationBlocked && tracker.Contains(4106),
+                    "Recovery blocking did not track an unknown telemetry executable.");
+                manager.StopSession("Unknown game closed");
+                tracker.Clear();
+
+                // 5. An ordinary manual-fix game is unchanged by the telemetry route.
+                attemptsBefore = launchAttempts;
+                warningsBefore = manualFixWarnings.Count;
+                check.Invoke(monitor, new object[] { 4105u, "DyingLightGame.exe", @"C:\Games\Dying Light\DyingLightGame.exe", 0L, null, "test", false });
+                Assert(launchAttempts == attemptsBefore && manualFixWarnings.Count == warningsBefore + 1 &&
+                       !manager.IsSessionActive,
+                    "An ordinary manual-fix game was affected by the telemetry route.");
+            }
+            finally { manager.Dispose(); }
+        }
+    }
+
+    private static void TestPulseTelemetryUiAndLocalization()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."));
+        var directory = Path.Combine(root, "ApexSenseBridgeTray", "Resources", "Languages");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var keys = new[]
+        {
+            "Loc_PulseTelemetryRouting", "Loc_PulseTelemetryRoutingHint",
+            "Loc_PulseTelemetryStatusOn", "Loc_PulseTelemetryStatusOff",
+            "Loc_PulseTelemetryStatusPaused", "Loc_PulseTelemetryUsageTitle", "Loc_PulseTelemetryUsage"
+        };
+        var english = serializer.Deserialize<Dictionary<string, object>>(
+            File.ReadAllText(Path.Combine(directory, "en.json"), Encoding.UTF8));
+        foreach (var language in new[] { "en", "es", "fr", "ja", "ko", "pt", "ru", "vi", "zh" })
+        {
+            var entries = serializer.Deserialize<Dictionary<string, object>>(
+                File.ReadAllText(Path.Combine(directory, language + ".json"), Encoding.UTF8));
+            foreach (var key in keys)
+            {
+                object value;
+                Assert(entries.TryGetValue(key, out value) && !string.IsNullOrWhiteSpace(value as string),
+                    language + " is missing " + key + ".");
+                if (language != "en")
+                {
+                    Assert((string)value != (string)english[key],
+                        language + " reuses the English " + key + " text.");
+                }
+            }
+            var routing = (string)entries["Loc_PulseTelemetryRouting"];
+            var hint = (string)entries["Loc_PulseTelemetryRoutingHint"];
+            var statusOn = (string)entries["Loc_PulseTelemetryStatusOn"];
+            var statusPaused = (string)entries["Loc_PulseTelemetryStatusPaused"];
+            var usage = (string)entries["Loc_PulseTelemetryUsage"];
+            Assert(routing.Contains("{0}") && routing.IndexOf("5301", StringComparison.Ordinal) < 0,
+                language + " telemetry title does not format the actual UDP port.");
+            Assert(hint.Contains("{0}") && hint.IndexOf("5301", StringComparison.Ordinal) < 0,
+                language + " telemetry hint does not format the actual UDP port.");
+            Assert(statusOn.Contains("{0}") && statusOn.IndexOf("5301", StringComparison.Ordinal) < 0,
+                language + " telemetry on status does not format the actual UDP port.");
+            Assert(statusPaused.Contains("{0}") && statusPaused.IndexOf("5301", StringComparison.Ordinal) < 0,
+                language + " telemetry paused status does not format the actual UDP port.");
+            Assert(usage.Contains("{0}") && usage.IndexOf("5301", StringComparison.Ordinal) < 0 &&
+                   usage.Contains("127.0.0.1") && usage.Contains("Data Out") &&
+                   usage.Contains("telemetry_top_gear") && usage.Contains("Audio Assist"),
+                language + " telemetry usage does not explain Data Out, the port, the official trigger module, Audio Assist and top gear.");
+            var formatted = string.Format(usage, 5312);
+            Assert(formatted.Contains("5312") && !formatted.Contains("{0}"),
+                language + " telemetry usage did not format the configured port.");
+            Assert(string.Format(routing, 5312).Contains("5312") &&
+                   string.Format(hint, 5312).Contains("5312") &&
+                   string.Format(statusPaused, 5312).Contains("5312"),
+                language + " telemetry strings did not format the configured port.");
+        }
+        Assert(((string)english["Loc_PulseTelemetryUsage"]).Contains("Space Station"),
+            "The English telemetry usage does not mention disabling the official Space Station trigger module.");
+        var xaml = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "GameListWindow.xaml"), Encoding.UTF8);
+        Assert(xaml.Contains("TileSettingPulseTelemetry") &&
+               xaml.Contains("BadgeSettingPulseTelemetry") &&
+               xaml.Contains("DotSettingPulseTelemetry") &&
+               xaml.Contains("TxtPulseTelemetryStatus") &&
+               xaml.Contains("OnSettingPulseTelemetryToggled") &&
+               xaml.Contains("{DynamicResource Loc_PulseTelemetryRouting}") &&
+               xaml.Contains("{DynamicResource Loc_PulseTelemetryRoutingHint}"),
+            "The settings window does not expose the Forza telemetry toggle.");
+        Assert(xaml.Contains("x:Name=\"TxtPulseTelemetryTitle\"") &&
+               xaml.Contains("x:Name=\"TxtPulseTelemetryHint\"") &&
+               xaml.Contains("TextWrapping=\"Wrap\"") &&
+               xaml.Contains("x:Name=\"TxtPulseTelemetryUsage\"") &&
+               xaml.Contains("{DynamicResource Loc_PulseTelemetryUsageTitle}") &&
+               xaml.Contains("{DynamicResource Loc_PulseTelemetryUsage}"),
+            "The settings window is missing the named telemetry title/hint or the wrapped usage block.");
+        var code = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "GameListWindow.xaml.cs"), Encoding.UTF8);
+        Assert(code.Contains("UpdateSettingToggle(BadgeSettingPulseTelemetry, DotSettingPulseTelemetry, settings.PulseTelemetryRouting)") &&
+               code.Contains("TileSettingPulseTelemetry") &&
+               code.Contains("OnSettingPulseTelemetryToggled") &&
+               code.Contains("SetPulseTelemetryRouting") &&
+               code.Contains("Loc_PulseTelemetryStatusOn") &&
+               code.Contains("Loc_PulseTelemetryStatusOff"),
+            "The settings code-behind is not wired to the Forza telemetry toggle.");
+        Assert(code.Contains("GameActivationPolicy.IsTelemetryActive(settings, telemetry)") &&
+               code.Contains("Loc_PulseTelemetryStatusPaused") &&
+               code.Contains("LocalizationManager.Format(\"Loc_PulseTelemetryRouting\", port)") &&
+               code.Contains("LocalizationManager.Format(\"Loc_PulseTelemetryRoutingHint\", port)") &&
+               code.Contains("LocalizationManager.Format(\"Loc_PulseTelemetryUsage\", port)") &&
+               code.Contains("TxtPulseTelemetryTitle") && code.Contains("TxtPulseTelemetryHint") &&
+               code.Contains("telemetry.Exclusions"),
+            "The settings code-behind does not format the telemetry port, reflect the gate or pass the exclusion aliases.");
+    }
+
     private static void TestReportRelayClient()
     {
         var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
@@ -1347,7 +2150,7 @@ internal static class TrayLearningTests
                     body = reader.ReadToEnd();
                 if (i == 0) { clientHeader = context.Request.Headers["X-ASB-Client"]; firstBody = body; }
                 byte[] payload = Encoding.UTF8.GetBytes(i == 0
-                    ? "{\"ok\":true,\"number\":7,\"url\":\"https://github.com/ReynArts/ApexSenseBridge/issues/7\"}"
+                    ? "{\"ok\":true,\"number\":7,\"url\":\"https://github.com/Zey0829/ApexSenseBridge-Pulse/issues/7\"}"
                     : "{\"ok\":false,\"error\":\"rate_limited\"}");
                 context.Response.StatusCode = i == 0 ? 200 : 429;
                 context.Response.ContentType = "application/json";
@@ -1360,7 +2163,7 @@ internal static class TrayLearningTests
         {
             var sent = ReportRelayClient.Send(endpoint, "feature", "Per-game profiles", "A profile per game.",
                 null, null, "ASB-TEST", null, new[] { smallImage, bigImage });
-            Assert(sent.Success && sent.Url == "https://github.com/ReynArts/ApexSenseBridge/issues/7",
+            Assert(sent.Success && sent.Url == "https://github.com/Zey0829/ApexSenseBridge-Pulse/issues/7",
                 "The relay answer was not turned into an issue address: " + sent.Error);
             Assert(sent.SkippedAttachments, "An image over the relay limit was not reported as skipped.");
             Assert(clientHeader != null && clientHeader.StartsWith("tray/", StringComparison.Ordinal),
@@ -1491,7 +2294,7 @@ internal static class TrayLearningTests
             TriggerStrengthPercent = 500, VibrationStrengthPercent = 500, HapticThresholdPercent = 500
         });
         stored = settings.GetGameTuning("alpha");
-        Assert(stored.TriggerStrengthPercent == 100 && stored.VibrationStrengthPercent == 200 && stored.HapticThresholdPercent == 95,
+        Assert(stored.TriggerStrengthPercent == 200 && stored.VibrationStrengthPercent == 200 && stored.HapticThresholdPercent == 95,
             "The per-game tuning was not bounded.");
         settings.SetGameTuning("alpha", "Alpha", null);
         Assert(settings.GetGameTuning("alpha") == null && settings.GetGameTuning("Alpha") == null &&
@@ -1960,6 +2763,554 @@ internal static class TrayLearningTests
         }
     }
 
+    private static void TestLiveTuningResolution()
+    {
+        var settings = new TraySettings();
+        var a5 = settings.GetControllerCalibration("apex5");
+        var a6 = settings.GetControllerCalibration("apex6");
+        a6.TriggerStrengthPercent = 70;
+        a6.VibrationStrengthPercent = 55;
+        a5.TriggerStrengthPercent = 80;
+        a5.VibrationStrengthPercent = 150;
+        var change = settings.BuildLiveTuning("Alpha", "apex6");
+        Assert(change != null && change.TriggerStrengthPercent == 70u && change.VibrationStrengthPercent == 55u,
+            "Live tuning ignored the APEX 6 calibration.");
+        Assert(change.GripMute == null && change.TriggerEffectsOff == null && change.TouchpadProfile == null &&
+            change.ApexProfileSlot == null, "Live tuning changed fields the settings do not own.");
+        change = settings.BuildLiveTuning("Alpha", "apex5");
+        Assert(change.TriggerStrengthPercent == 80u && change.VibrationStrengthPercent == 150u,
+            "Live tuning ignored the APEX 5 calibration.");
+        Assert(settings.BuildLiveTuning("Alpha", "apex9") == null && settings.BuildLiveTuning("Alpha", null) == null &&
+            settings.BuildLiveTuning("Alpha", "unavailable") == null, "An unverified model received live tuning.");
+        settings.SetGameTuning("alpha", "Alpha", new GameTuning
+        {
+            TriggerStrengthPercent = 20, VibrationStrengthPercent = 180, HapticThresholdPercent = 5
+        });
+        change = settings.BuildLiveTuning("Alpha", "apex6");
+        Assert(change.TriggerStrengthPercent == 20u && change.VibrationStrengthPercent == 100u,
+            "A per-game override did not apply, or exceeded the APEX 6 vibration limit.");
+        change = settings.BuildLiveTuning("Alpha", "apex4");
+        Assert(change.TriggerStrengthPercent == 20u && change.VibrationStrengthPercent == 180u,
+            "A per-game override was clamped below the APEX 4/5 vibration limit.");
+        change = settings.BuildLiveTuning("Beta", "apex6");
+        Assert(change.TriggerStrengthPercent == 70u && change.VibrationStrengthPercent == 55u,
+            "A per-game override leaked to another game.");
+        var manager = new EngineSessionManager();
+        try
+        {
+            Assert(!manager.ApplyLiveTuning(settings) && !manager.ApplyLiveTuning(null),
+                "Live tuning claimed success without an active Tray session.");
+        }
+        finally { manager.Dispose(); }
+    }
+
+    private static void TestInstallerStatisticsChoice()
+    {
+        var settings = new TraySettings();
+        Assert(!settings.SendVersionStats,
+            "A fresh profile did not start with statistics off.");
+
+        string firstId = Guid.NewGuid().ToString("N");
+        settings.SetSendVersionStats(true);
+        settings.InstallId = firstId;
+        Assert(settings.SendVersionStats,
+            "Statistics could not be enabled explicitly.");
+
+        Assert(!settings.ApplyInstallerStatisticsChoice(null) &&
+            !settings.ApplyInstallerStatisticsChoice("") && !settings.ApplyInstallerStatisticsChoice("  "),
+            "An absent installer choice changed the statistics setting.");
+        Assert(settings.SendVersionStats && settings.InstallId == firstId,
+            "An absent installer choice cleared the installation ID.");
+
+        Assert(settings.ApplyInstallerStatisticsChoice("2026-12-19 10:30:00"),
+            "The installer opt-out was not applied.");
+        Assert(!settings.SendVersionStats && settings.InstallId == null &&
+            settings.StatisticsOptOutApplied == "2026-12-19 10:30:00",
+            "The installer opt-out did not turn statistics off and delete the installation ID.");
+
+        settings.SetSendVersionStats(true);
+        Assert(!settings.ApplyInstallerStatisticsChoice("2026-12-19 10:30:00") && settings.SendVersionStats,
+            "The same installer choice was applied twice and overrode the user's later choice.");
+
+        Assert(settings.ApplyInstallerStatisticsChoice("2027-01-02 08:00:00") && !settings.SendVersionStats,
+            "A new installer opt-out was ignored.");
+
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var reloaded = serializer.Deserialize<TraySettings>(serializer.Serialize(settings));
+        Assert(reloaded.StatisticsOptOutApplied == "2027-01-02 08:00:00" &&
+            !reloaded.ApplyInstallerStatisticsChoice("2027-01-02 08:00:00"),
+            "The applied installer choice was not persisted.");
+
+        var legacy = new TraySettings
+        {
+            SendVersionStats = true,
+            InstallId = Guid.NewGuid().ToString("N")
+        };
+        legacy.NormalizeLegacyForPulse();
+        Assert(!legacy.SendVersionStats && legacy.InstallId == null,
+            "A legacy Pulse profile kept version statistics enabled or its installation ID.");
+    }
+
+    private static void TestExtendedTriggerGate()
+    {
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var settings = serializer.Deserialize<TraySettings>(
+            "{\"ControllerCalibrations\":{\"apex6\":{\"TriggerStrengthPercent\":180},\"apex5\":{\"TriggerStrengthPercent\":180}}}");
+        Assert(settings.MaxTriggerPercent("apex6") == 100 && settings.GetControllerCalibration("apex6").TriggerStrengthPercent == 100,
+            "The extended trigger range was open before the warning was accepted.");
+        settings.ExtendedVibrationAcknowledged = true;
+        Assert(settings.MaxTriggerPercent("apex6") == 200 && settings.MaxTriggerPercent("apex5") == 100 &&
+            settings.MaxTriggerPercent("apex4") == 100, "The extended trigger range is not limited to the APEX 6 Pro.");
+        settings.SetGameTuning("alpha", "Alpha", new GameTuning
+        {
+            TriggerStrengthPercent = 170, VibrationStrengthPercent = 100, HapticThresholdPercent = 12
+        });
+        var arguments = settings.BuildControllerCalibrationArguments(settings.GetGameTuning("alpha"));
+        Assert(arguments.Contains("apex6:170:100:") && arguments.Contains("apex5:100:100:") && arguments.Contains("apex4:100:100:"),
+            "A per-game trigger strength was not limited per model.");
+        Assert(settings.BuildLiveTuning("Alpha", "apex6").TriggerStrengthPercent == 170u &&
+            settings.BuildLiveTuning("Alpha", "apex5").TriggerStrengthPercent == 100u,
+            "The live trigger strength was not limited per model.");
+        settings.GetControllerCalibration("apex6").TriggerStrengthPercent = 500;
+        Assert(settings.GetControllerCalibration("apex6").TriggerStrengthPercent == 200, "The trigger strength exceeded 200%.");
+    }
+
+    private static void TestExtendedVibrationGate()
+    {
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var settings = serializer.Deserialize<TraySettings>("{\"VibrationStrengthPercent\":150}");
+        Assert(!settings.ExtendedVibrationAcknowledged && settings.MaxVibrationPercent("apex6") == 100 &&
+            settings.MaxVibrationPercent("apex5") == 200 && settings.MaxVibrationPercent("apex4") == 200,
+            "The extended vibration range was open before the warning was accepted.");
+        Assert(settings.GetControllerCalibration("apex5").VibrationStrengthPercent == 150 &&
+            settings.GetControllerCalibration("apex6").VibrationStrengthPercent == 100,
+            "A legacy amplification reached the APEX 6 Pro before the warning was accepted.");
+        settings.SetGameTuning("alpha", "Alpha", new GameTuning
+        {
+            TriggerStrengthPercent = 50, VibrationStrengthPercent = 160, HapticThresholdPercent = 0
+        });
+        Assert(settings.BuildLiveTuning("Alpha", "apex6").VibrationStrengthPercent == 100u &&
+            settings.BuildControllerCalibrationArguments(settings.GetGameTuning("alpha")).Contains("apex6:50:100:"),
+            "A per-game amplification reached the APEX 6 Pro before the warning was accepted.");
+
+        settings.ExtendedVibrationAcknowledged = true;
+        Assert(settings.MaxVibrationPercent("apex6") == 200, "Accepting the warning did not open the range.");
+        Assert(settings.BuildLiveTuning("Alpha", "apex6").VibrationStrengthPercent == 160u &&
+            settings.BuildControllerCalibrationArguments(settings.GetGameTuning("alpha")).Contains("apex6:50:160:"),
+            "A per-game amplification was not applied to the APEX 6 Pro after the warning.");
+        var a6 = settings.GetControllerCalibration("apex6");
+        a6.VibrationStrengthPercent = 150;
+        Assert(settings.BuildLiveTuning("Beta", "apex6").VibrationStrengthPercent == 150u &&
+            settings.BuildControllerCalibrationArguments().Contains("apex6:100:150:"),
+            "The extended APEX 6 Pro vibration did not reach the engine.");
+        a6.VibrationStrengthPercent = 500;
+        Assert(settings.GetControllerCalibration("apex6").VibrationStrengthPercent == 200,
+            "The extended APEX 6 Pro vibration exceeded 200%.");
+
+        var restored = serializer.Deserialize<TraySettings>(serializer.Serialize(settings));
+        Assert(restored.ExtendedVibrationAcknowledged &&
+            restored.GetControllerCalibration("apex6").VibrationStrengthPercent == 200,
+            "The accepted warning did not survive persistence.");
+        var edited = serializer.Deserialize<TraySettings>(
+            "{\"ControllerCalibrations\":{\"apex6\":{\"VibrationStrengthPercent\":150}}}");
+        Assert(!edited.ExtendedVibrationAcknowledged &&
+            edited.GetControllerCalibration("apex6").VibrationStrengthPercent == 100,
+            "A stored extended value applied although the warning was never accepted.");
+        edited = serializer.Deserialize<TraySettings>(
+            "{\"ExtendedVibrationAcknowledged\":true,\"ControllerCalibrations\":{\"apex6\":{\"VibrationStrengthPercent\":150}}}");
+        Assert(edited.GetControllerCalibration("apex6").VibrationStrengthPercent == 150,
+            "A stored extended value was dropped although the warning was accepted.");
+
+        Assert(TraySettings.CrossesExtendedVibration("apex6", 100, 105) &&
+            TraySettings.CrossesExtendedVibration("apex6", 30, 200) &&
+            TraySettings.CrossesExtendedVibration("apex6", 80, 120) &&
+            !TraySettings.CrossesExtendedVibration("apex6", 105, 110) &&
+            !TraySettings.CrossesExtendedVibration("apex6", 150, 100) &&
+            !TraySettings.CrossesExtendedVibration("apex6", 90, 100) &&
+            !TraySettings.CrossesExtendedVibration("apex6", 150, 150) &&
+            !TraySettings.CrossesExtendedVibration("apex5", 100, 150) &&
+            !TraySettings.CrossesExtendedVibration("apex4", 100, 200) &&
+            !TraySettings.CrossesExtendedVibration(null, 100, 150),
+            "The confirmation did not appear exactly when the APEX 6 Pro slider goes above 100%.");
+    }
+
+    private static void TestExtendedVibrationLocalization()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."));
+        var directory = Path.Combine(root, "ApexSenseBridgeTray", "Resources", "Languages");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        var english = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(directory, "en.json"), Encoding.UTF8));
+        var keys = new[] { "Loc_VibrationExtendedWarning", "Loc_VibrationExtendedConfirm", "Loc_Continue", "Loc_VibrationStrengthHint" };
+        foreach (var language in new[] { "en", "es", "fr", "ja", "ko", "pt", "ru", "vi", "zh" })
+        {
+            var entries = serializer.Deserialize<Dictionary<string, object>>(
+                File.ReadAllText(Path.Combine(directory, language + ".json"), Encoding.UTF8));
+            foreach (var key in keys)
+            {
+                object value;
+                Assert(entries.TryGetValue(key, out value) && !string.IsNullOrWhiteSpace(value as string),
+                    language + " has no " + key + ".");
+                Assert(!((string)value).Contains("\n") && !((string)value).Contains("\r"),
+                    language + " has a multi-line " + key + ".");
+                Assert(language == "en" || (string)value != (string)english[key],
+                    language + " reuses the English " + key + ".");
+            }
+            Assert(((string)entries["Loc_VibrationStrengthHint"]).Contains("200"),
+                language + " does not describe the extended range.");
+            Assert(((string)entries["Loc_VibrationExtendedConfirm"]).Contains("100"),
+                language + " does not name the 100% threshold in the confirmation.");
+        }
+        var window = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "GameListWindow.xaml"), Encoding.UTF8);
+        Assert(window.Contains("{DynamicResource Loc_VibrationExtendedWarning}") &&
+            window.Contains("x:Name=\"TxtVibrationExtendedWarning\"") && window.Contains("x:Name=\"TxtGameVibrationWarning\""),
+            "The settings window does not show the extended vibration warning.");
+        var dialog = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "ExtendedVibrationWindow.xaml"), Encoding.UTF8);
+        Assert(dialog.Contains("{DynamicResource Loc_VibrationExtendedConfirm}") &&
+            dialog.Contains("{DynamicResource Loc_Continue}") && dialog.Contains("{DynamicResource Loc_Cancel}"),
+            "The confirmation window does not use the Continue and Cancel texts.");
+        var project = File.ReadAllText(Path.Combine(root, "ApexSenseBridgeTray", "ApexSenseBridgeTray.csproj"), Encoding.UTF8);
+        Assert(project.Contains("ExtendedVibrationWindow.xaml\"") && project.Contains("ExtendedVibrationWindow.xaml.cs\""),
+            "The confirmation window is not part of the Tray project.");
+    }
+
+    private static void TestSessionTuningClientProtocol()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        Assert(SessionTuningClient.Open(token) == null && SessionTuningClient.Open("short") == null &&
+            SessionTuningClient.Open(null) == null, "A missing tuning mapping was opened.");
+        using (var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(
+            SessionTuningClient.MappingName(token), 128))
+        using (var view = mapping.CreateViewAccessor(0, 128))
+        {
+            Assert(SessionTuningClient.Open(token) == null, "A mapping without the engine magic was accepted.");
+            view.Write(0, 0x54425341u);
+            view.Write(4, 1u);
+            using (var client = SessionTuningClient.Open(token))
+            {
+                Assert(client != null, "A valid tuning mapping was refused.");
+                Assert(client.ReadApplied() == null, "Applied state appeared before the engine published it.");
+                Assert(client.Submit(new SessionTuningChange { VibrationStrengthPercent = 42, GripMute = true }),
+                    "The first tuning request was not written.");
+                Assert(view.ReadUInt32(8) == 2u && view.ReadUInt32(12) == 0xFFFFFFFFu &&
+                    view.ReadUInt32(16) == 42u && view.ReadUInt32(20) == 1u && view.ReadUInt32(24) == 0xFFFFFFFFu &&
+                    view.ReadUInt32(28) == 0xFFFFFFFFu && view.ReadUInt32(32) == 0xFFFFFFFFu,
+                    "The first request did not match the engine layout.");
+                Assert(client.Submit(new SessionTuningChange
+                {
+                    TriggerStrengthPercent = 10, TriggerEffectsOff = false, TouchpadProfile = 3, ApexProfileSlot = 2
+                }), "The second tuning request was not written.");
+                Assert(view.ReadUInt32(8) == 4u && view.ReadUInt32(12) == 10u && view.ReadUInt32(16) == 0xFFFFFFFFu &&
+                    view.ReadUInt32(20) == 0xFFFFFFFFu && view.ReadUInt32(24) == 0u &&
+                    view.ReadUInt32(28) == 3u && view.ReadUInt32(32) == 2u,
+                    "Unspecified fields were not left unchanged, or the sequence did not advance by two.");
+                view.Write(40, 1u);
+                Assert(client.ReadApplied() == null, "A half-written applied state was returned.");
+                view.Write(44, 4u);
+                view.Write(48, 10u);
+                view.Write(52, 42u);
+                view.Write(56, 1u);
+                view.Write(60, 0u);
+                view.Write(64, 3u);
+                view.Write(68, 2u);
+                view.Write(72, 2000u);
+                view.Write(76, 6u);
+                view.Write(40, 2u);
+                var applied = client.ReadApplied();
+                Assert(applied != null && applied.RequestSequence == 4u && applied.TriggerStrengthPercent == 10u &&
+                    applied.VibrationStrengthPercent == 42u && applied.GripMute && !applied.TriggerEffectsOff &&
+                    applied.TouchpadProfile == 3u && applied.ApexProfileSlot == 2u && applied.SampleRateHz == 2000u &&
+                    applied.ControllerModel == 6u, "The applied state was not read back correctly.");
+                view.Write(68, 0xFFu);
+                Assert(client.ReadApplied().ApexProfileSlot == null, "An unset APEX slot was reported as a slot.");
+            }
+        }
+    }
+
+    private sealed class FakeWidgetBackend : IWidgetBackend
+    {
+        public BridgeSession.SessionInfo Session;
+        public SessionTuningState Applied;
+        public bool Acknowledge = true;
+        public readonly List<SessionTuningChange> Submitted = new List<SessionTuningChange>();
+
+        public BridgeSession.SessionInfo ReadSession() { return Session; }
+
+        public SessionTuningState ReadApplied(string token)
+        {
+            if (Applied == null) return null;
+            return new SessionTuningState
+            {
+                RequestSequence = Applied.RequestSequence, TriggerStrengthPercent = Applied.TriggerStrengthPercent,
+                VibrationStrengthPercent = Applied.VibrationStrengthPercent, GripMute = Applied.GripMute,
+                TriggerEffectsOff = Applied.TriggerEffectsOff, TouchpadProfile = Applied.TouchpadProfile,
+                ApexProfileSlot = Applied.ApexProfileSlot, SampleRateHz = Applied.SampleRateHz,
+                ControllerModel = Applied.ControllerModel
+            };
+        }
+
+        public bool Submit(string token, SessionTuningChange change)
+        {
+            Submitted.Add(change);
+            if (Acknowledge)
+            {
+                if (change.TriggerStrengthPercent.HasValue) Applied.TriggerStrengthPercent = change.TriggerStrengthPercent.Value;
+                if (change.VibrationStrengthPercent.HasValue) Applied.VibrationStrengthPercent = change.VibrationStrengthPercent.Value;
+                if (change.GripMute.HasValue) Applied.GripMute = change.GripMute.Value;
+                if (change.TriggerEffectsOff.HasValue) Applied.TriggerEffectsOff = change.TriggerEffectsOff.Value;
+                if (change.TouchpadProfile.HasValue) Applied.TouchpadProfile = change.TouchpadProfile.Value;
+                Applied.RequestSequence += 2;
+            }
+            return true;
+        }
+    }
+
+    private static Dictionary<string, object> WidgetReply(WidgetControlService service, string request)
+    {
+        return (Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer()
+            .DeserializeObject(service.Handle(request));
+    }
+
+    private static FakeWidgetBackend NewWidgetBackend(string owner, uint model)
+    {
+        return new FakeWidgetBackend
+        {
+            Session = new BridgeSession.SessionInfo
+            {
+                Token = new string('a', 32), Owner = owner, Game = "Alpha", Profile = "standard / APEX 2",
+                Controller = "Apex 6 Pro", Phase = SessionPhase.Ready
+            },
+            Applied = new SessionTuningState
+            {
+                RequestSequence = 2, TriggerStrengthPercent = 100, VibrationStrengthPercent = 100,
+                ApexProfileSlot = null, SampleRateHz = 2000, ControllerModel = model
+            }
+        };
+    }
+
+    private static int widgetPersistCalls;
+
+    private static void TestWidgetControlService()
+    {
+        widgetPersistCalls = 0;
+        var settings = new TraySettings();
+        var backend = new FakeWidgetBackend();
+        var service = new WidgetControlService(backend, new TrayWidgetTuningStore(settings, title => "norm:" + title, () => widgetPersistCalls++),
+            profile => profile == "spider-man-2" ? new object[] { new Dictionary<string, object> { { "buttons", new[] { "View" } }, { "hold", true }, { "output", "SwipeLeft" } } } : new object[0], null, () => "fr");
+
+        var reply = WidgetReply(service, "{\"cmd\":\"status\"}");
+        Assert((bool)reply["ok"] && !(bool)reply["active"] && (string)reply["phase"] == "Stopped",
+            "A status without a session was not reported as stopped.");
+        Assert(!(bool)WidgetReply(service, "not json")["ok"] && (string)WidgetReply(service, "not json")["error"] == "bad_request",
+            "Garbage was accepted as a request.");
+        Assert((string)WidgetReply(service, "{\"cmd\":\"explode\"}")["error"] == "unknown_command", "An unknown command was accepted.");
+        Assert((string)WidgetReply(service, "{\"cmd\":\"set\",\"trigger\":10}")["error"] == "no_session",
+            "A change without a session was accepted.");
+
+        backend = NewWidgetBackend("Tray", 6);
+        backend.Applied.TouchpadProfile = 2;
+        service = new WidgetControlService(backend, new TrayWidgetTuningStore(settings, title => "norm:" + title, () => widgetPersistCalls++),
+            profile => profile == "spider-man-2" ? new object[] { new Dictionary<string, object> { { "buttons", new[] { "View" } }, { "hold", true }, { "output", "SwipeLeft" } } } : new object[0], null, () => "fr");
+        reply = WidgetReply(service, "{\"cmd\":\"status\"}");
+        var tuning = (Dictionary<string, object>)reply["tuning"];
+        Assert((string)reply["language"] == "fr", "The Tray language was not sent to the widget.");
+        Assert((bool)reply["active"] && (string)reply["phase"] == "Ready" && (string)reply["owner"] == "Tray" &&
+            (string)reply["game"] == "Alpha" && (bool)reply["canSave"], "The active session status was incomplete.");
+        Assert((int)tuning["trigger"] == 100 && (int)tuning["maxVibration"] == 100 && (int)tuning["model"] == 6 &&
+            (string)tuning["touchpadProfileName"] == "spider-man-2" && tuning["slot"] == null, "The tuning state was wrong.");
+        var remap = (Dictionary<string, object>)((object[])reply["remaps"])[0];
+        Assert(((object[])reply["remaps"]).Length == 1 && (bool)remap["hold"] && (string)remap["output"] == "SwipeLeft" && ((object[])remap["buttons"])[0].ToString() == "View" && ((object[])reply["profiles"]).Length == 8,
+            "The profile and remap lists were wrong.");
+
+        reply = WidgetReply(service, "{\"cmd\":\"set\",\"trigger\":60,\"vibration\":50,\"gripMute\":true,\"touchpadProfile\":3}");
+        Assert((bool)reply["ok"] && (bool)reply["acknowledged"] && !(bool)reply["saved"], "A valid change failed.");
+        var change = backend.Submitted[backend.Submitted.Count - 1];
+        Assert(change.TriggerStrengthPercent == 60u && change.VibrationStrengthPercent == 50u && change.GripMute == true &&
+            change.TouchpadProfile == 3u && change.TriggerEffectsOff == null, "The submitted change did not match the request.");
+        tuning = (Dictionary<string, object>)reply["tuning"];
+        Assert((int)tuning["trigger"] == 60 && (bool)tuning["gripMute"] && (int)tuning["touchpadProfile"] == 3,
+            "The reply did not carry the applied state.");
+
+        var submittedBefore = backend.Submitted.Count;
+        Assert((string)WidgetReply(service, "{\"cmd\":\"set\",\"trigger\":150,\"vibration\":101,\"touchpadProfile\":99,\"gripMute\":\"yes\"}")["error"] == "nothing_to_set" &&
+            backend.Submitted.Count == submittedBefore, "Out-of-range or mistyped values were submitted.");
+        Assert(WidgetReply(service, "{\"cmd\":\"set\",\"vibration\":150,\"triggerEffectsOff\":true}").ContainsKey("acknowledged") &&
+            backend.Submitted[backend.Submitted.Count - 1].VibrationStrengthPercent == null &&
+            backend.Submitted[backend.Submitted.Count - 1].TriggerEffectsOff == true, "An APEX 6 vibration above 100 was accepted.");
+
+        var calibration = settings.GetControllerCalibration("apex6");
+        calibration.HapticThresholdPercent = 0;
+        reply = WidgetReply(service, "{\"cmd\":\"set\",\"trigger\":40,\"vibration\":70,\"save\":true}");
+        var saved = settings.GetGameTuning("norm:Alpha");
+        Assert((bool)reply["saved"] && saved != null && saved.TriggerStrengthPercent == 40 && saved.VibrationStrengthPercent == 70 &&
+            saved.HapticThresholdPercent == 0 && settings.GetGameTuning("Alpha") != null,
+            "A saved change did not become the per-game tuning.");
+        Assert(widgetPersistCalls == 1, "A saved change did not persist exactly once through the injected hook.");
+
+        backend.Acknowledge = false;
+        reply = WidgetReply(service, "{\"cmd\":\"set\",\"trigger\":30}");
+        Assert((bool)reply["ok"] && !(bool)reply["acknowledged"], "A missing acknowledgement was reported as applied.");
+
+        var other = NewWidgetBackend("Playnite", 5);
+        var otherSettings = new TraySettings();
+        var otherService = new WidgetControlService(other, new TrayWidgetTuningStore(otherSettings, title => title, () => widgetPersistCalls++), null, null, () => "fr");
+        reply = WidgetReply(otherService, "{\"cmd\":\"status\"}");
+        Assert(!(bool)reply["canSave"] && ((object[])reply["remaps"]).Length == 0, "A Playnite session was offered persistence.");
+        reply = WidgetReply(otherService, "{\"cmd\":\"set\",\"vibration\":180,\"save\":true}");
+        Assert((bool)reply["ok"] && !(bool)reply["saved"] && otherSettings.GetGameTuning("Alpha") == null &&
+            other.Submitted[0].VibrationStrengthPercent == 180u && widgetPersistCalls == 1,
+            "A Playnite session wrote Tray settings, or the APEX 5 limit was wrong.");
+    }
+
+    private static void TestWidgetControlServer()
+    {
+        var sid = WidgetControlServer.DeriveAppContainerSid("ReynArts.ApexSenseBridgeWidget_tcqvdfrmphh62");
+        Assert(sid != null && sid.Value.StartsWith("S-1-15-2-"), "The widget package SID could not be derived.");
+        Assert(WidgetControlServer.DeriveAppContainerSid(string.Empty) == null, "An empty package name produced a SID.");
+
+        var backend = NewWidgetBackend("Tray", 6);
+        var service = new WidgetControlService(backend, null, null, null, null);
+        var pipeName = "ASB.Test." + Guid.NewGuid().ToString("N");
+        using (var server = new WidgetControlServer(service, pipeName, WidgetControlServer.KnownPackageFamilies))
+        {
+            var rules = server.BuildSecurity().GetAccessRules(true, false, typeof(System.Security.Principal.SecurityIdentifier));
+            Assert(rules.Count == 3, "The pipe access list should hold the user, the widget package and a network deny.");
+            server.Start();
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using (var client = new System.IO.Pipes.NamedPipeClientStream(".", pipeName, System.IO.Pipes.PipeDirection.InOut))
+                {
+                    client.Connect(3000);
+                    var bytes = Encoding.UTF8.GetBytes("{\"cmd\":\"status\"}\n");
+                    client.Write(bytes, 0, bytes.Length);
+                    client.Flush();
+                    var line = new System.IO.StreamReader(client, Encoding.UTF8).ReadLine();
+                    var reply = (Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(line);
+                    Assert((bool)reply["ok"] && (bool)reply["active"] && (string)reply["game"] == "Alpha",
+                        "The pipe server did not answer a status request.");
+                }
+            }
+        }
+    }
+
+    private static void TestWidgetPackageLocator()
+    {
+        const string family = "ReynArts.ApexSenseBridgeWidget_tcqvdfrmphh62";
+        Assert(WidgetPackageLocator.FamilyFromFullName("ReynArts.ApexSenseBridgeWidget_1.0.3.0_x64__tcqvdfrmphh62") == family,
+            "A widget package full name did not give its family name.");
+        Assert(WidgetPackageLocator.FamilyFromFullName("reynarts.apexsensebridgewidget_2.0.0.0_x64__abcdefghjkmnp") == "reynarts.apexsensebridgewidget_abcdefghjkmnp",
+            "A package from another publisher was not recognized by its name.");
+        foreach (var rejected in new[]
+        {
+            null, string.Empty, "garbage",
+            "ReynArts.ApexSenseBridgeWidgetEvil_1.0.0.0_x64__tcqvdfrmphh62",
+            "Other.App_1.0.0.0_x64__tcqvdfrmphh62",
+            "ReynArts.ApexSenseBridgeWidget_1.0.0.0_x64_tcqvdfrmphh62",
+            "ReynArts.ApexSenseBridgeWidget_1.0.0.0_x64__TCQVDFRMPHH62",
+            "ReynArts.ApexSenseBridgeWidget_1.0.0.0_x64__short",
+            "ReynArts.ApexSenseBridgeWidget_1.0.0.0_x64__tcqvdfrmphh62x"
+        })
+        {
+            Assert(WidgetPackageLocator.FamilyFromFullName(rejected) == null, "A package full name was wrongly accepted: " + rejected);
+        }
+        var families = WidgetPackageLocator.FamiliesFromFullNames(new[]
+        {
+            "ReynArts.ApexSenseBridgeWidget_1.0.3.0_x64__tcqvdfrmphh62",
+            "ReynArts.ApexSenseBridgeWidget_1.0.4.0_x64__tcqvdfrmphh62",
+            "ReynArts.ApexSenseBridgeWidget_1.0.0.0_x64__abcdefghjkmnp",
+            "Microsoft.Something_1.0.0.0_x64__8wekyb3d8bbwe"
+        });
+        Assert(families.Length == 2 && families[0] == family && families[1] == "ReynArts.ApexSenseBridgeWidget_abcdefghjkmnp",
+            "Duplicate versions were not folded into one family each.");
+        Assert(WidgetPackageLocator.FindFamilies() != null, "Reading the installed packages failed outright.");
+
+        var service = new WidgetControlService(NewWidgetBackend("Tray", 6), null, null, null, null);
+        using (var withKnownOnly = new WidgetControlServer(service, "ASB.Test." + Guid.NewGuid().ToString("N"), WidgetControlServer.KnownPackageFamilies))
+        using (var withDiscovered = new WidgetControlServer(service, "ASB.Test." + Guid.NewGuid().ToString("N"),
+            WidgetControlServer.KnownPackageFamilies, () => new[] { family, "ReynArts.ApexSenseBridgeWidget_abcdefghjkmnp" }))
+        {
+            var sidType = typeof(System.Security.Principal.SecurityIdentifier);
+            Assert(withKnownOnly.BuildSecurity().GetAccessRules(true, false, sidType).Count == 3, "The fixed access list changed.");
+            Assert(withDiscovered.BuildSecurity().GetAccessRules(true, false, sidType).Count == 4,
+                "A discovered package family was not added once to the access list.");
+        }
+    }
+    private static Dictionary<string, object> AskWidgetPipe(string pipeName, string request)
+    {
+        using (var client = new System.IO.Pipes.NamedPipeClientStream(".", pipeName, System.IO.Pipes.PipeDirection.InOut))
+        {
+            client.Connect(3000);
+            var bytes = Encoding.UTF8.GetBytes(request + "\n");
+            client.Write(bytes, 0, bytes.Length);
+            client.Flush();
+            var line = new System.IO.StreamReader(client, Encoding.UTF8).ReadLine();
+            return (Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(line);
+        }
+    }
+
+    private static void TestWidgetBrokerLease()
+    {
+        var pipeName = "ASB.Test.Lease." + Guid.NewGuid().ToString("N");
+        var first = new WidgetControlService(NewWidgetBackend("Playnite", 6), null, null, null, () => "first");
+        var second = new WidgetControlService(NewWidgetBackend("Tray", 6), null, null, null, () => "second");
+        using (var firstServer = new WidgetControlServer(first, pipeName, new string[0]))
+        using (var secondServer = new WidgetControlServer(second, pipeName, new string[0]))
+        {
+            firstServer.Start();
+            Assert((string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "first", "The first broker did not serve.");
+            secondServer.Start();
+            Thread.Sleep(1300);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                Assert((string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "first",
+                    "A second broker served while the first still held the lease.");
+            }
+            firstServer.Dispose();
+            var tookOver = false;
+            var deadline = DateTime.UtcNow.AddSeconds(6);
+            while (DateTime.UtcNow < deadline && !tookOver)
+            {
+                try { tookOver = (string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "second"; }
+                catch (Exception) { Thread.Sleep(200); }
+            }
+            Assert(tookOver, "The waiting broker did not take over after the first one stopped.");
+        }
+
+        var noStore = new WidgetControlService(NewWidgetBackend("Tray", 6), null, null, null, null);
+        var reply = WidgetReply(noStore, "{\"cmd\":\"status\"}");
+        Assert(!(bool)reply["canSave"], "A broker without a settings store offered persistence.");
+        reply = WidgetReply(noStore, "{\"cmd\":\"set\",\"trigger\":20,\"save\":true}");
+        Assert((bool)reply["ok"] && !(bool)reply["saved"], "A broker without a settings store reported a save.");
+    }
+    private static void TestWidgetBrokerYield()
+    {
+        var pipeName = "ASB.Test.Yield." + Guid.NewGuid().ToString("N");
+        var guest = new WidgetControlService(NewWidgetBackend("Playnite", 6), null, null, null, () => "guest");
+        var owner = new WidgetControlService(NewWidgetBackend("Tray", 6), null, null, null, () => "owner");
+        using (var guestMayServe = new ManualResetEventSlim(true))
+        using (var guestServer = new WidgetControlServer(guest, pipeName, new string[0], null, () => guestMayServe.IsSet))
+        using (var ownerServer = new WidgetControlServer(owner, pipeName, new string[0]))
+        {
+            guestServer.Start();
+            Assert((string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "guest", "The guest broker did not serve.");
+            ownerServer.Start();
+            Thread.Sleep(1300);
+            Assert((string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "guest",
+                "The owner served while the guest was still allowed to.");
+            guestMayServe.Reset();
+            var tookOver = false;
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline && !tookOver)
+            {
+                try { tookOver = (string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "owner"; }
+                catch (Exception) { Thread.Sleep(200); }
+            }
+            Assert(tookOver, "The guest broker did not hand the pipe over when it was told to stop serving.");
+            guestMayServe.Set();
+            Thread.Sleep(1500);
+            Assert((string)AskWidgetPipe(pipeName, "{\"cmd\":\"status\"}")["language"] == "owner",
+                "The guest broker took the pipe back from a running owner.");
+        }
+    }
     private static void TestSessionStatusDiscovery()
     {
         // Real IPC with a child test process, never a controller/driver session.
@@ -2003,6 +3354,20 @@ internal static class TrayLearningTests
             "An unnamed HidHide busy error reported executables.");
         Assert(!EngineSessionManager.TryParseHidHideBusy("Temporary APEX isolation failed: HidHide is not installed.", out executables) && !EngineSessionManager.TryParseHidHideBusy(null, out executables),
             "An unrelated isolation failure was classified as HidHide busy.");
+
+        const string filterMissing = "Temporary APEX isolation failed: HidHide filter missing: HidHide is not registered as an upper filter of the XnaComposite device class, so it cannot hide the APEX from games. Repair or reinstall HidHide, then restart Windows.";
+        const string spaceStation = "Temporary APEX isolation failed: Space Station virtual gamepad unverified: driver service none, expected hidvirtualdriver, on ROOT\\GENITECH_VIRTUAL_GAMEPAD_DEVICE\\0001. Refusing temporary hiding: reinstall Flydigi Space Station, or remove that device in Device Manager, then retry.";
+        Assert(EngineSessionManager.IsolationFailureKey(filterMissing) == "Loc_HidHideFilterMissing" &&
+               !EngineSessionManager.TryParseHidHideBusy(filterMissing, out executables),
+            "A missing HidHide class filter was not given its own message.");
+        Assert(EngineSessionManager.IsolationFailureKey(spaceStation) == "Loc_SpaceStationProxyUnverified" &&
+               !EngineSessionManager.TryParseHidHideBusy(spaceStation, out executables),
+            "An unverified Space Station virtual gamepad was presented as a HidHide failure.");
+        Assert(EngineSessionManager.IsolationFailureKey("Temporary APEX isolation failed: HidHide is busy: DSX (DSX.exe) is holding the HidHide control device.") == null &&
+               EngineSessionManager.IsolationFailureKey("Temporary APEX isolation failed: HidHide is not installed.") == null &&
+               EngineSessionManager.IsolationFailureKey(null) == null &&
+               EngineSessionManager.IsolationFailureKey(string.Empty) == null,
+            "An unrelated isolation failure received a specific isolation message.");
     }
 
     private static void TestRecoveryPolicy()
@@ -3072,6 +4437,85 @@ internal static class TrayLearningTests
         }
     }
 
+    private static void TestIdentityFailureNotifiesOncePerGame()
+    {
+        const string asleep = "3|APEX identity check failed: receiver asleep (test).";
+        var executable = Assembly.GetExecutingAssembly().Location;
+        var catalog = CreateGameList("{\"games\":[" +
+            "{\"title\":\"Alpha Game\",\"normalized\":\"alphagame\",\"profile\":\"standard\",\"adaptiveTriggers\":true}," +
+            "{\"title\":\"Beta Game\",\"normalized\":\"betagame\",\"profile\":\"standard\",\"adaptiveTriggers\":true}]}");
+        var settings = new TraySettings();
+        settings.SetGameExecutable("alphagame", @"C:\Fake\Alpha.exe");
+        settings.SetGameExecutable("betagame", @"C:\Fake\Beta.exe");
+        var manager = new EngineSessionManager(() => executable, "Local\\ASB.NotifyOnceTest." + Guid.NewGuid().ToString("N"), () => false);
+        Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", asleep);
+        try
+        {
+            using (var monitor = new ProcessMonitorService(catalog, manager, null, settings, false))
+            {
+                var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var check = typeof(ProcessMonitorService).GetMethod("CheckCandidateProcess", flags);
+                var prune = typeof(ProcessMonitorService).GetMethod("PruneStartRetries", flags, null, new[] { typeof(ICollection<uint>) }, null);
+                var cooldowns = (Dictionary<uint, DateTime>)typeof(ProcessMonitorService).GetField("retryCooldowns", flags).GetValue(monitor);
+                var now = DateTime.UtcNow;
+                monitor.retryClock = () => now;
+                int errors = 0, notifications = 0;
+                manager.SessionError += message => errors++;
+                manager.SessionErrorNotification += message => notifications++;
+                Action<uint, string> attempt = (pid, name) =>
+                {
+                    now = now.Add(StartRetryPolicy.RetryDelay).AddSeconds(1);
+                    lock (cooldowns) cooldowns.Remove(pid);
+                    check.Invoke(monitor, new object[] { pid, name, @"C:\Fake\" + name, 0L, null, "test", false });
+                };
+
+                for (int i = 0; i < 3; i++) attempt(4101, "Alpha.exe");
+                Assert(errors == 3 && notifications == 1,
+                    "Repeated identity failures did not keep retrying with a single notification: " + errors + "/" + notifications);
+                attempt(4201, "Beta.exe");
+                Assert(errors == 4 && notifications == 2, "Another game did not get its own identity notification.");
+
+                monitor.ReportControllerStatus("apex6");
+                monitor.ReportControllerStatus("disconnected");
+                attempt(4101, "Alpha.exe");
+                Assert(errors == 5 && notifications == 2, "A controller status change repeated the identity notification.");
+
+                Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", "3|APEX identity check failed: several controllers (test).");
+                attempt(4101, "Alpha.exe");
+                Assert(errors == 6 && notifications == 3, "A different identity failure was hidden.");
+                Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", asleep);
+                attempt(4101, "Alpha.exe");
+                Assert(errors == 7 && notifications == 3, "Alternating identity failures repeated a notification.");
+
+                string error;
+                Assert(!manager.StartSession("Alpha Game", "standard", settings, out error) && notifications == 4,
+                    "A manual start did not report its identity failure.");
+
+                prune.Invoke(monitor, new object[] { new HashSet<uint> { 4 } });
+                now = now.Add(StartRetryPolicy.GameClosedDelay);
+                prune.Invoke(monitor, new object[] { new HashSet<uint> { 4 } });
+                attempt(4102, "Alpha.exe");
+                Assert(notifications == 5, "A closed and restarted game did not notify again.");
+
+                Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", null);
+                Assert(manager.StartSession("Alpha Game", "standard", settings, out error), "The fake session did not start: " + error);
+                manager.StopSession("Notification test stopped");
+                Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", asleep);
+                attempt(4102, "Alpha.exe");
+                Assert(notifications == 6, "A started session did not re-arm the identity notification.");
+
+                monitor.RetryPausedStarts();
+                attempt(4102, "Alpha.exe");
+                Assert(notifications == 7, "A manual retry did not re-arm the identity notification.");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ASB_TEST_FAKE_FAILURE", null);
+            manager.Dispose();
+        }
+    }
+
     private static void TestDatabaseExecutableResolutionAndCollisions()
     {
         const string json = "{\"games\":[" +
@@ -3443,7 +4887,9 @@ internal static class TrayLearningTests
             "ApexSenseBridge",
             "ApexSenseBridge" + padding,
             "ApexSenseBridge\0\0",
-            "  apexsensebridge \0 "
+            "  apexsensebridge \0 ",
+            "ApexSenseBridge Pulse",
+            "ApexSenseBridge Pulse" + padding
         };
         foreach (string product in acceptedProducts)
         {
@@ -3458,6 +4904,7 @@ internal static class TrayLearningTests
             padding,
             "ApexSenseBridgeTray",
             "ApexSenseBridge Setup" + padding,
+            "ApexSenseBridge Pulse Extra",
             "Apex SenseBridge",
             "ApexSenseBridge\0Tray",
             "USBip" + padding
@@ -3470,6 +4917,10 @@ internal static class TrayLearningTests
 
         Assert(ReleaseSecurity.MatchesReleaseVersion("1.0.2" + padding, "v1.0.2"),
             "a space-padded product version should match the release tag");
+        Assert(ReleaseSecurity.MatchesReleaseVersion("1.3.0-pulse", "v1.3.0-pulse") &&
+               ReleaseSecurity.MatchesReleaseVersion("1.3.0", "v1.3.0-pulse") &&
+               !ReleaseSecurity.MatchesReleaseVersion("1.2.1-pulse", "v1.3.0-pulse"),
+            "Pulse release labels should compare by numeric version and reject different versions");
         Assert(ReleaseSecurity.MatchesReleaseVersion("1.0.2\0" + padding, "1.0.2"),
             "a NUL-then-space padded product version should match the release tag");
         Assert(ReleaseSecurity.MatchesReleaseVersion(" 1.0.2.0 ", " V1.0.2 "),
@@ -3536,6 +4987,20 @@ internal static class TrayLearningTests
         Assert(error != null && error.IndexOf("Authenticode", StringComparison.Ordinal) >= 0,
             "padded identity fields should pass the product and version checks and fail only the "
             + "signature check, not: " + error);
+        string unsignedPulse = CompileVersionedExecutable(
+            root, "pulse-unsigned-setup.exe",
+            "ApexSenseBridge Pulse" + padding, "1.3.0-pulse" + padding);
+        Assert(!ReleaseSecurity.VerifyInstaller(unsignedPulse, "v1.3.0-pulse", unsignedPulse, out error),
+            "an unsigned Pulse setup must still be rejected by default");
+        Assert(ReleaseSecurity.VerifyInstaller(unsignedPulse, "v1.3.0-pulse", unsignedPulse, out error, true),
+            "an unsigned Pulse setup should be accepted when the caller verified the Pulse release URL: " + error);
+        Assert(!ReleaseSecurity.VerifyInstaller(unsignedPulse, null, unsignedPulse, out error, true),
+            "the unsigned Pulse policy requires the expected release version");
+        Assert(!ReleaseSecurity.VerifyInstaller(unsignedPulse, "v1.2.1", unsignedPulse, out error, true) &&
+               error != null && error.IndexOf("does not match", StringComparison.Ordinal) >= 0,
+            "the unsigned Pulse policy must still enforce the release version");
+        Assert(!ReleaseSecurity.VerifyInstaller(paddedSetup, "v1.0.2", paddedSetup, out error, true),
+            "the unsigned Pulse policy must not accept the legacy product name");
         Assert(!ReleaseSecurity.VerifyInstaller(paddedSetup, null, paddedSetup, out error) &&
                error != null && error.IndexOf("Authenticode", StringComparison.Ordinal) >= 0,
             "a padded product name should pass when no release version is required");
@@ -3589,7 +5054,7 @@ internal static class TrayLearningTests
         return path;
     }
 
-    private static string FindRepositoryFile(string relativePath)
+    internal static string FindRepositoryFile(string relativePath)
     {
         string directory = AppDomain.CurrentDomain.BaseDirectory;
         for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(directory); depth++)
@@ -3604,6 +5069,32 @@ internal static class TrayLearningTests
         }
 
         return null;
+    }
+
+    private static void TestCoverMemoryBudget()
+    {
+        Assert(CoverDecodeSize.DecodePixelWidth(1200, 1800) == 360, "A 2x library cover is not decoded at the shelf width.");
+        Assert(CoverDecodeSize.DecodePixelWidth(600, 900) == 360, "A library cover is not decoded at the shelf width.");
+        Assert(CoverDecodeSize.DecodePixelWidth(460, 215) == 0, "A landscape header is shrunk below the portrait height it fills.");
+        Assert(CoverDecodeSize.DecodePixelWidth(1920, 1080) == 960, "A large landscape image does not keep 540 pixels of height.");
+        Assert(CoverDecodeSize.DecodePixelWidth(300, 450) == 0, "A small cover is upscaled while decoding.");
+        Assert(CoverDecodeSize.DecodePixelWidth(0, 900) == 0, "An unknown image size requests a decode width.");
+
+        var cache = new BoundedLruCache<string, int>(3, StringComparer.OrdinalIgnoreCase);
+        cache.Set("a", 1);
+        cache.Set("b", 2);
+        cache.Set("c", 3);
+        int value;
+        Assert(cache.TryGet("A", out value) && value == 1, "The cover cache is not case-insensitive.");
+        cache.Set("d", 4);
+        Assert(!cache.TryGet("b", out value), "The least recently used cover was not evicted.");
+        Assert(cache.TryGet("a", out value) && cache.TryGet("c", out value) && cache.TryGet("d", out value) && cache.Count == 3,
+            "A recently used cover was evicted.");
+        cache.Set("c", 30);
+        Assert(cache.Count == 3 && cache.TryGet("c", out value) && value == 30,
+            "Replacing a cover changed the cache size or kept the old image.");
+        cache.Clear();
+        Assert(cache.Count == 0 && !cache.TryGet("a", out value), "Clearing the cover cache kept an entry.");
     }
 
     private static void TestStartupDiagnosticsReport()

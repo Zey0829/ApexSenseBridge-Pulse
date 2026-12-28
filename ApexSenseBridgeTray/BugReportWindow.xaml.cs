@@ -19,7 +19,7 @@ namespace ApexSenseBridgeTray
     public partial class BugReportWindow : Window
     {
         private const string GitHubNewIssueUrl =
-            "https://github.com/ReynArts/ApexSenseBridge/issues/new";
+            "https://github.com/Zey0829/ApexSenseBridge-Pulse/issues/new";
         private const int MaximumScreenshots = 5;
         private const long MaximumScreenshotBytes = 20L * 1024L * 1024L;
 
@@ -53,6 +53,10 @@ namespace ApexSenseBridgeTray
 
             InitializeComponent();
             LstScreenshots.ItemsSource = screenshots;
+            if (string.IsNullOrWhiteSpace(ReportRelayClient.DefaultEndpoint))
+            {
+                BtnSendAnonymous.Visibility = Visibility.Collapsed;
+            }
             initialized = true;
             ApplyCategory();
             Loaded += (sender, args) => TxtReportTitle.Focus();
@@ -137,7 +141,8 @@ namespace ApexSenseBridgeTray
 
             bool complete = IsReportComplete();
             BtnContinueGithub.IsEnabled = complete && !sending;
-            BtnSendAnonymous.IsEnabled = complete && !sending;
+            BtnSendAnonymous.IsEnabled = complete && !sending &&
+                                         !string.IsNullOrWhiteSpace(ReportRelayClient.DefaultEndpoint);
 
             string requiredKey = Category == ReportCategory.Feature ? "Loc_ReportRequiredHintFeature"
                 : Category == ReportCategory.Game ? "Loc_ReportRequiredHintGame"
@@ -293,6 +298,16 @@ namespace ApexSenseBridgeTray
         private async void OnSendAnonymouslyClick(object sender, RoutedEventArgs e)
         {
             if (sending || !IsReportComplete()) return;
+
+            if (string.IsNullOrWhiteSpace(ReportRelayClient.DefaultEndpoint))
+            {
+                AppLog.WriteLine(
+                    "tray_bug_report.log",
+                    "Anonymous report relay is disabled in this build; opening GitHub report draft (" +
+                    reportId + ").");
+                OnContinueGithubClick(sender, e);
+                return;
+            }
 
             if (MessageBox.Show(
                     this,

@@ -53,8 +53,14 @@ using SetDualSenseASBRawOutputCallbackFn = ViiperBool(__cdecl*)(
     ViiperHandle,
     RawOutputCallback,
     std::uintptr_t);
+using SetDualSenseASBMicrophoneAudioFn = ViiperBool(__cdecl*)(
+    ViiperHandle,
+    const std::uint8_t*,
+    std::uint32_t);
+using GetDualSenseASBMicrophoneActiveFn = ViiperBool(__cdecl*)(ViiperHandle);
 using RemoveDualSenseDeviceFn = ViiperBool(__cdecl*)(ViiperHandle);
 using GetASBPatchVersionFn = std::uint32_t(__cdecl*)();
+constexpr std::uint32_t kRequiredViiperAsbPatchVersion = 3;
 
 std::filesystem::path executableDirectory() {
     std::vector<wchar_t> buffer(32768);
@@ -132,6 +138,14 @@ public:
             close();
             return false;
         }
+        const std::uint32_t patchVersion = getPatchVersion_();
+        if (patchVersion != kRequiredViiperAsbPatchVersion) {
+            error = "Integrated libVIIPER does not provide the required v0.9.0-asb3 support "
+                    "(ASB patch version " + std::to_string(patchVersion) + ").";
+            close();
+            return false;
+        }
+        backendVersion_ = "libVIIPER v0.9.0-asb" + std::to_string(patchVersion) + " (integrated)";
         initializationBootstrapUs_ = elapsedMicroseconds(bootstrapStartedAt);
 
         std::array<char, 3> address{':', '0', '\0'};
@@ -202,11 +216,6 @@ public:
             return false;
         }
 
-        const auto patchVersion = reinterpret_cast<GetASBPatchVersionFn>(
-            GetProcAddress(library_, "GetVIIPERASBPatchVersion"));
-        backendVersion_ = patchVersion
-            ? "libVIIPER v0.7.0-asb" + std::to_string(patchVersion()) + " (integrated)"
-            : "libVIIPER v0.7.0 (integrated, ASB patch version unavailable)";
         connected_.store(true, std::memory_order_release);
         error.clear();
         return true;
@@ -294,6 +303,28 @@ public:
 
     [[nodiscard]] bool connected() const noexcept override {
         return connected_.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool supportsMicrophoneAudio() const noexcept override {
+        return microphoneSupported_;
+    }
+
+    bool submitMicrophoneAudio(std::span<const std::int16_t> samples) override {
+        if (!connected_.load(std::memory_order_acquire) || deviceHandle_ == 0 ||
+            !setMicrophoneAudio_ || samples.empty() ||
+            samples.size() > 4800 * 2 || (samples.size() & 1U) != 0) {
+            return false;
+        }
+        return setMicrophoneAudio_(
+                   deviceHandle_,
+                   reinterpret_cast<const std::uint8_t*>(samples.data()),
+                   static_cast<std::uint32_t>(samples.size() * sizeof(std::int16_t))) != 0;
+    }
+
+    [[nodiscard]] bool microphoneStreaming() const noexcept override {
+        return connected_.load(std::memory_order_acquire) && deviceHandle_ != 0 &&
+               getMicrophoneActive_ &&
+               getMicrophoneActive_(deviceHandle_) != 0;
     }
 
     VirtualDualSenseStats stats() const override {
@@ -464,16 +495,25 @@ private:
     }
 
     bool resolveFunctions(std::string& error) {
-        return resolve(library_, "NewUSBServerASBLoopback",
-                       newUSBServerASBLoopback_, error) &&
-               resolve(library_, "CloseUSBServer", closeUSBServer_, error) &&
-               resolve(library_, "CreateUSBBus", createUSBBus_, error) &&
-               resolve(library_, "RemoveUSBBus", removeUSBBus_, error) &&
-               resolve(library_, "CreateDualSenseDevice", createDualSenseDevice_, error) &&
-               resolve(library_, "SetDualSenseASBInputState", setInputState_, error) &&
-               resolve(library_, "SetDualSenseASBRawOutputCallback",
-                       setRawOutputCallback_, error) &&
-               resolve(library_, "RemoveDualSenseDevice", removeDualSenseDevice_, error);
+        if (!(resolve(library_, "NewUSBServerASBLoopback",
+                      newUSBServerASBLoopback_, error) &&
+              resolve(library_, "CloseUSBServer", closeUSBServer_, error) &&
+              resolve(library_, "CreateUSBBus", createUSBBus_, error) &&
+              resolve(library_, "RemoveUSBBus", removeUSBBus_, error) &&
+              resolve(library_, "CreateDualSenseDevice", createDualSenseDevice_, error) &&
+              resolve(library_, "SetDualSenseASBInputState", setInputState_, error) &&
+              resolve(library_, "SetDualSenseASBRawOutputCallback",
+                      setRawOutputCallback_, error) &&
+              resolve(library_, "RemoveDualSenseDevice", removeDualSenseDevice_, error) &&
+              resolve(library_, "GetVIIPERASBPatchVersion", getPatchVersion_, error))) {
+            return false;
+        }
+        setMicrophoneAudio_ = reinterpret_cast<SetDualSenseASBMicrophoneAudioFn>(
+            GetProcAddress(library_, "SetDualSenseASBMicrophoneAudio"));
+        getMicrophoneActive_ = reinterpret_cast<GetDualSenseASBMicrophoneActiveFn>(
+            GetProcAddress(library_, "GetDualSenseASBMicrophoneActive"));
+        microphoneSupported_ = setMicrophoneAudio_ != nullptr && getMicrophoneActive_ != nullptr;
+        return true;
     }
 
     void clearFunctions() noexcept {
@@ -484,6 +524,10 @@ private:
         createDualSenseDevice_ = nullptr;
         setInputState_ = nullptr;
         setRawOutputCallback_ = nullptr;
+        setMicrophoneAudio_ = nullptr;
+        getMicrophoneActive_ = nullptr;
+        getPatchVersion_ = nullptr;
+        microphoneSupported_ = false;
         removeDualSenseDevice_ = nullptr;
     }
 
@@ -522,7 +566,11 @@ private:
     CreateDualSenseDeviceFn createDualSenseDevice_ = nullptr;
     SetDualSenseASBInputStateFn setInputState_ = nullptr;
     SetDualSenseASBRawOutputCallbackFn setRawOutputCallback_ = nullptr;
+    SetDualSenseASBMicrophoneAudioFn setMicrophoneAudio_ = nullptr;
+    GetDualSenseASBMicrophoneActiveFn getMicrophoneActive_ = nullptr;
     RemoveDualSenseDeviceFn removeDualSenseDevice_ = nullptr;
+    GetASBPatchVersionFn getPatchVersion_ = nullptr;
+    bool microphoneSupported_ = false;
 
     FeedbackHandler handler_;
     std::string backendVersion_;

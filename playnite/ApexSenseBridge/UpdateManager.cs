@@ -97,10 +97,9 @@ namespace ApexSenseBridge
     public static class UpdateManager
     {
         private static readonly ILogger logger = LogManager.GetLogger();
-        private const string GitHubOwner = "ReynArts";
-        private const string GitHubRepo = "ApexSenseBridge";
+        private const string GitHubOwner = "Zey0829";
+        private const string GitHubRepo = "ApexSenseBridge-Pulse";
         private const string ReleasesLatestUrl = "https://api.github.com/repos/" + GitHubOwner + "/" + GitHubRepo + "/releases/latest";
-        private const string RelayLatestUrl = "https://asb-reports.reynarts.workers.dev/v1/latest";
 
         private const long MaxPackageBytes = 200L * 1024 * 1024;
         private const string UpdaterFileName = "ApexSenseBridgeUpdater.exe";
@@ -123,28 +122,6 @@ namespace ApexSenseBridge
 
         private static async Task<HttpResponseMessage> RequestLatestAsync(HttpClient client, Version currentVersion, string installId)
         {
-            if (!string.IsNullOrEmpty(installId))
-            {
-                try
-                {
-                    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
-                    using (var request = new HttpRequestMessage(HttpMethod.Get, RelayLatestUrl))
-                    {
-                        request.Headers.Add("X-ASB-Client", "playnite/" + currentVersion.ToString(3));
-                        request.Headers.Add("X-ASB-Install", installId);
-                        var relayed = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
-                        if (relayed.IsSuccessStatusCode)
-                        {
-                            return relayed;
-                        }
-                        relayed.Dispose();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger.Debug(ex, "Update relay unavailable, falling back to GitHub.");
-                }
-            }
             return await client.GetAsync(ReleasesLatestUrl).ConfigureAwait(false);
         }
 
@@ -318,7 +295,8 @@ namespace ApexSenseBridge
                 targetFile,
                 tagName,
                 Assembly.GetExecutingAssembly().Location,
-                out verificationError))
+                out verificationError,
+                ReleaseSecurity.IsPulseSetupDownloadUrl(downloadUrl)))
             {
                 try { File.Delete(targetFile); } catch { }
                 throw new InvalidDataException(
@@ -329,7 +307,11 @@ namespace ApexSenseBridge
             return targetFile;
         }
 
-        public static bool ExecuteInstallerSilently(string setupFilePath, out string errorMessage)
+        public static bool ExecuteInstallerSilently(
+            string setupFilePath,
+            out string errorMessage,
+            string expectedVersion = null,
+            bool allowUnsignedPulseSetup = false)
         {
             errorMessage = null;
 
@@ -344,9 +326,10 @@ namespace ApexSenseBridge
                 string verificationError;
                 if (!ReleaseSecurity.VerifyInstaller(
                     setupFilePath,
-                    null,
+                    expectedVersion,
                     Assembly.GetExecutingAssembly().Location,
-                    out verificationError))
+                    out verificationError,
+                    allowUnsignedPulseSetup))
                 {
                     errorMessage = "L'identité du programme d'installation n'a pas pu être vérifiée : " +
                         verificationError;
@@ -447,7 +430,11 @@ namespace ApexSenseBridge
                 if (status != null) status.Report("Lancement de l'installation silencieuse...");
 
                 string error;
-                if (ExecuteInstallerSilently(installerPath, out error))
+                if (ExecuteInstallerSilently(
+                    installerPath,
+                    out error,
+                    tagName,
+                    ReleaseSecurity.IsPulseSetupDownloadUrl(setupDownloadUrl)))
                 {
                     return CreateResult(UpdateInstallOutcome.Installed, null);
                 }

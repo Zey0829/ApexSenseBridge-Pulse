@@ -1,6 +1,8 @@
+using ApexSenseBridge.Common;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Web.Script.Serialization;
 
 namespace ApexSenseBridgeTray.Models
@@ -18,10 +20,10 @@ namespace ApexSenseBridgeTray.Models
         public int GyroStrengthPercent { get; set; } = 100;
         public int GyroYawStrengthPercent { get; set; } = 100;
 
-        internal void Normalize(string model)
+        internal void Normalize(string model, int triggerMaximum, int vibrationMaximum)
         {
-            TriggerStrengthPercent = Math.Max(0, Math.Min(100, TriggerStrengthPercent));
-            VibrationStrengthPercent = Math.Max(0, Math.Min(model == "apex6" ? 100 : 200, VibrationStrengthPercent));
+            TriggerStrengthPercent = Math.Max(0, Math.Min(triggerMaximum, TriggerStrengthPercent));
+            VibrationStrengthPercent = Math.Max(0, Math.Min(vibrationMaximum, VibrationStrengthPercent));
             HapticThresholdPercent = model == "apex6" ? 0 : Math.Max(0, Math.Min(95, HapticThresholdPercent));
             SyncLightbar = (model == "apex5" || model == "apex6") && SyncLightbar;
             LightbarBrightnessPercent = model == "apex5" || model == "apex6" ? Math.Max(0, Math.Min(100, LightbarBrightnessPercent)) : 100;
@@ -47,7 +49,7 @@ namespace ApexSenseBridgeTray.Models
         {
             return new GameTuning
             {
-                TriggerStrengthPercent = Math.Max(0, Math.Min(100, TriggerStrengthPercent)),
+                TriggerStrengthPercent = Math.Max(0, Math.Min(200, TriggerStrengthPercent)),
                 VibrationStrengthPercent = Math.Max(0, Math.Min(200, VibrationStrengthPercent)),
                 HapticThresholdPercent = Math.Max(0, Math.Min(95, HapticThresholdPercent))
             };
@@ -59,6 +61,7 @@ namespace ApexSenseBridgeTray.Models
         public bool AutoDetectGames { get; set; }
         public bool TriggerOnAdaptiveTriggers { get; set; }
         public bool TriggerOnHapticFeedback { get; set; }
+        public bool HideRecentGames { get; set; }
         public bool EnableNotifications { get; set; }
         public bool EnableRumble { get; set; }
         public bool SyncLightbar { get; set; }
@@ -70,9 +73,19 @@ namespace ApexSenseBridgeTray.Models
         // Pulse automatic routing: the launcher keeps racing/official titles on
         // the Flydigi Space Station route and passthrough titles excluded.
         public bool PulseAutoRouting { get; set; }
+        // Forza Data Out telemetry direct route (UDP 5301). Missing keys in
+        // existing settings files keep the default (enabled).
+        public bool PulseTelemetryRouting { get; set; }
         public int HapticThresholdPercent { get; set; }
         public int TriggerStrengthPercent { get; set; }
         public int VibrationStrengthPercent { get; set; }
+        public string StickTouchpadMode { get; set; }
+        public string StickTouchpadButton { get; set; }
+        public bool SpeakerAudioRoutingEnabled { get; set; }
+        public string SpeakerAudioOutputDeviceId { get; set; }
+        public int SpeakerAudioGainPercent { get; set; }
+        public bool MicrophoneAudioRoutingEnabled { get; set; }
+        public string MicrophoneAudioDeviceId { get; set; }
         public int Apex4GyroStrengthPercent { get; set; }
         public int Apex4GyroYawStrengthPercent { get; set; }
         public Dictionary<string, string> GameExecutables { get; set; }
@@ -85,8 +98,10 @@ namespace ApexSenseBridgeTray.Models
         public string Language { get; set; }
         public bool SendVersionStats { get; set; }
         public string InstallId { get; set; }
+        public string StatisticsOptOutApplied { get; set; }
         // The support callout is introduced once, then never again.
         public bool SupportHintShown { get; set; }
+        public bool ExtendedVibrationAcknowledged { get; set; }
         public List<string> ExcludedGames { get; set; }
         public List<string> ManualFixAllowedGames { get; set; }
         public Dictionary<string, int> ApexProfileSlots { get; set; }
@@ -101,6 +116,21 @@ namespace ApexSenseBridgeTray.Models
         public static bool IsCalibrationModel(string model)
         {
             return model == "apex4" || model == "apex5" || model == "apex6";
+        }
+
+        public int MaxVibrationPercent(string model)
+        {
+            return model == "apex6" && !ExtendedVibrationAcknowledged ? 100 : 200;
+        }
+
+        public int MaxTriggerPercent(string model)
+        {
+            return model == "apex6" && ExtendedVibrationAcknowledged ? 200 : 100;
+        }
+
+        internal static bool CrossesExtendedVibration(string model, double previous, double requested)
+        {
+            return model == "apex6" && previous <= 100 && requested > 100;
         }
 
         public ControllerCalibration GetControllerCalibration(string model)
@@ -127,7 +157,7 @@ namespace ApexSenseBridgeTray.Models
                     };
                     ControllerCalibrations[model] = calibration;
                 }
-                calibration.Normalize(model);
+                calibration.Normalize(model, MaxTriggerPercent(model), MaxVibrationPercent(model));
                 return calibration;
             }
         }
@@ -146,8 +176,8 @@ namespace ApexSenseBridgeTray.Models
                     int threshold = c.HapticThresholdPercent;
                     if (tuning != null)
                     {
-                        trigger = tuning.TriggerStrengthPercent;
-                        vibration = Math.Min(model == "apex6" ? 100 : 200, tuning.VibrationStrengthPercent);
+                        trigger = Math.Min(MaxTriggerPercent(model), tuning.TriggerStrengthPercent);
+                        vibration = Math.Min(MaxVibrationPercent(model), tuning.VibrationStrengthPercent);
                         if (model != "apex6") threshold = tuning.HapticThresholdPercent;
                     }
                     result.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
@@ -158,6 +188,21 @@ namespace ApexSenseBridgeTray.Models
                 }
                 return result.ToString();
             }
+        }
+
+        internal SessionTuningChange BuildLiveTuning(string gameTitle, string model)
+        {
+            if (!IsCalibrationModel(model)) return null;
+            var calibration = GetControllerCalibration(model);
+            var tuning = GetGameTuning(gameTitle);
+            int trigger = tuning != null ? tuning.TriggerStrengthPercent : calibration.TriggerStrengthPercent;
+            int vibration = tuning != null ? tuning.VibrationStrengthPercent : calibration.VibrationStrengthPercent;
+            vibration = Math.Min(MaxVibrationPercent(model), vibration);
+            return new SessionTuningChange
+            {
+                TriggerStrengthPercent = (uint)Math.Max(0, Math.Min(MaxTriggerPercent(model), trigger)),
+                VibrationStrengthPercent = (uint)Math.Max(0, vibration)
+            };
         }
 
         public TraySettings()
@@ -172,16 +217,24 @@ namespace ApexSenseBridgeTray.Models
             Apex6Rate2kHz = true;
             AudioAssist = false;
             PulseAutoRouting = true;
+            PulseTelemetryRouting = true;
             HapticThresholdPercent = 12;
             TriggerStrengthPercent = 100;
             VibrationStrengthPercent = 100;
+            StickTouchpadMode = StickTouchpadModes[0];
+            StickTouchpadButton = StickTouchpadButtons[0];
+            SpeakerAudioRoutingEnabled = false;
+            SpeakerAudioOutputDeviceId = string.Empty;
+            SpeakerAudioGainPercent = 100;
+            MicrophoneAudioRoutingEnabled = false;
+            MicrophoneAudioDeviceId = string.Empty;
             Apex4GyroStrengthPercent = 100;
             Apex4GyroYawStrengthPercent = 100;
             GameExecutables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             InitializationTimeoutSeconds = 20;
             ForcedProfile = "none";
             Language = "auto";
-            SendVersionStats = true;
+            SendVersionStats = false;
             ExcludedGames = new List<string>();
             ManualFixAllowedGames = new List<string>();
             ApexProfileSlots = new Dictionary<string, int>();
@@ -313,40 +366,155 @@ namespace ApexSenseBridgeTray.Models
             return result;
         }
 
-        public void SetPulseAutoRouting(bool enabled, List<string> autoExcluded)
+        public static PulseTelemetryRoute LoadPulseTelemetry()
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(SettingsFilePath);
+                var path = Path.Combine(directory, "pulse_state.json");
+                if (!File.Exists(path)) return new PulseTelemetryRoute();
+                return PulseTelemetryRoute.ParsePulseTelemetry(File.ReadAllText(path));
+            }
+            catch
+            {
+                return new PulseTelemetryRoute();
+            }
+        }
+
+        public void SetPulseAutoRouting(bool enabled, List<string> autoExcluded, PulseTelemetryRoute telemetry = null)
         {
             lock (this)
             {
                 PulseAutoRouting = enabled;
                 if (ExcludedGames == null) ExcludedGames = new List<string>();
-                if (autoExcluded == null) return;
-                foreach (var raw in autoExcluded)
+                if (autoExcluded != null)
                 {
-                    if (string.IsNullOrWhiteSpace(raw)) continue;
-                    var item = raw.Trim();
-                    if (enabled)
+                    foreach (var raw in autoExcluded)
                     {
-                        bool exists = false;
-                        foreach (var current in ExcludedGames)
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        var item = raw.Trim();
+                        if (enabled)
                         {
-                            if (string.Equals(current, item, StringComparison.OrdinalIgnoreCase))
+                            bool exists = false;
+                            foreach (var current in ExcludedGames)
                             {
-                                exists = true;
-                                break;
+                                if (string.Equals(current, item, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    exists = true;
+                                    break;
+                                }
                             }
+                            if (!exists) ExcludedGames.Add(item);
                         }
-                        if (!exists) ExcludedGames.Add(item);
-                    }
-                    else
-                    {
-                        for (int i = ExcludedGames.Count - 1; i >= 0; i--)
+                        else
                         {
-                            if (string.Equals(ExcludedGames[i], item, StringComparison.OrdinalIgnoreCase))
-                                ExcludedGames.RemoveAt(i);
+                            for (int i = ExcludedGames.Count - 1; i >= 0; i--)
+                            {
+                                if (string.Equals(ExcludedGames[i], item, StringComparison.OrdinalIgnoreCase))
+                                    ExcludedGames.RemoveAt(i);
+                            }
                         }
                     }
                 }
+                bool telemetryActive = enabled && AutoDetectGames && PulseAutoRouting && PulseTelemetryRouting &&
+                    telemetry != null && telemetry.Enabled &&
+                    telemetry.Executables != null && telemetry.Executables.Count > 0;
+                if (telemetryActive)
+                {
+                    RemovePulseTelemetryExclusions(telemetry.Executables, telemetry.Exclusions);
+                }
             }
+        }
+
+        public void SetPulseTelemetryRouting(bool enabled, List<string> executables, List<string> exclusions = null,
+            bool telemetryRouteEnabled = true)
+        {
+            lock (this)
+            {
+                PulseTelemetryRouting = enabled;
+                if (ExcludedGames == null) ExcludedGames = new List<string>();
+                if (enabled)
+                {
+                    bool telemetryActive = telemetryRouteEnabled && AutoDetectGames && PulseAutoRouting &&
+                        executables != null && executables.Count > 0;
+                    if (telemetryActive)
+                        RemovePulseTelemetryExclusions(executables, exclusions);
+                    return;
+                }
+
+                bool addedFromExclusions = false;
+                if (exclusions != null)
+                {
+                    foreach (var raw in exclusions)
+                    {
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        addedFromExclusions = true;
+                        var trimmed = raw.Trim();
+                        AddExcludedAlias(trimmed);
+                        var normalized = PulseTelemetryRoute.NormalizeExecutableName(trimmed);
+                        if (normalized.Length > 0) AddExcludedAlias(normalized);
+                    }
+                }
+                if (addedFromExclusions) return;
+
+                var fallback = new List<string>();
+                AddTelemetryAliases(fallback, executables);
+                foreach (var alias in fallback) AddExcludedAlias(alias);
+            }
+        }
+
+        public void RemovePulseTelemetryExclusions(List<string> executables, List<string> exclusions = null)
+        {
+            lock (this)
+            {
+                if (ExcludedGames == null) return;
+                var remove = new List<string>();
+                AddTelemetryAliases(remove, executables);
+                AddTelemetryAliases(remove, exclusions);
+                foreach (var alias in remove)
+                {
+                    for (int i = ExcludedGames.Count - 1; i >= 0; i--)
+                    {
+                        if (string.Equals(ExcludedGames[i], alias, StringComparison.OrdinalIgnoreCase))
+                            ExcludedGames.RemoveAt(i);
+                    }
+                }
+            }
+        }
+
+        private static void AddTelemetryAliases(List<string> target, IEnumerable<string> rawNames)
+        {
+            if (rawNames == null) return;
+            foreach (var raw in rawNames)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var trimmed = raw.Trim();
+                AddAlias(target, trimmed);
+                var normalized = PulseTelemetryRoute.NormalizeExecutableName(trimmed);
+                if (normalized.Length == 0) continue;
+                AddAlias(target, normalized);
+                AddAlias(target, normalized + ".exe");
+            }
+        }
+
+        private static void AddAlias(List<string> target, string alias)
+        {
+            if (string.IsNullOrWhiteSpace(alias)) return;
+            foreach (var current in target)
+            {
+                if (string.Equals(current, alias, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            target.Add(alias);
+        }
+
+        private void AddExcludedAlias(string alias)
+        {
+            if (string.IsNullOrWhiteSpace(alias)) return;
+            foreach (var current in ExcludedGames)
+            {
+                if (string.Equals(current, alias, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            ExcludedGames.Add(alias);
         }
 
         public int GetApexProfileSlot(string normalizedOrTitle)
@@ -410,6 +578,20 @@ namespace ApexSenseBridgeTray.Models
             return id;
         }
 
+        internal static readonly string[] StickTouchpadModes = { "off", "right", "center", "split" };
+        internal static readonly string[] StickTouchpadButtons = { "FN", "LM", "RM", "M1", "M2", "M3", "M4", "TURBO" };
+
+        internal static string NormalizeChoice(string value, string[] choices)
+        {
+            return choices.FirstOrDefault(choice =>
+                string.Equals(choice, (value ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase)) ?? choices[0];
+        }
+
+        internal static string NextChoice(string value, string[] choices)
+        {
+            return choices[(Array.IndexOf(choices, NormalizeChoice(value, choices)) + 1) % choices.Length];
+        }
+
         public void SetSendVersionStats(bool enabled)
         {
             lock (this)
@@ -417,6 +599,28 @@ namespace ApexSenseBridgeTray.Models
                 SendVersionStats = enabled;
                 if (!enabled) InstallId = null;
             }
+        }
+
+        public bool ApplyInstallerStatisticsChoice(string installerToken)
+        {
+            lock (this)
+            {
+                if (!InstallerChoices.ShouldApplyStatisticsOptOut(
+                        installerToken, StatisticsOptOutApplied))
+                {
+                    return false;
+                }
+                SendVersionStats = false;
+                InstallId = null;
+                StatisticsOptOutApplied = installerToken.Trim();
+                return true;
+            }
+        }
+
+        internal void NormalizeLegacyForPulse()
+        {
+            SendVersionStats = false;
+            InstallId = null;
         }
 
         public bool IsUpdatePackageBlocked(string version)
@@ -545,11 +749,17 @@ namespace ApexSenseBridgeTray.Models
                     if (settings != null)
                     {
                         settings.ResetTransientState();
+                        // Pulse no longer sends version statistics; migrate old
+                        // profiles that still have the 1.2.x opt-in stored.
+                        settings.NormalizeLegacyForPulse();
                         settings.TriggerStrengthPercent = Math.Max(0, Math.Min(100, settings.TriggerStrengthPercent));
                         settings.VibrationStrengthPercent = Math.Max(0, Math.Min(200, settings.VibrationStrengthPercent));
                         settings.Apex4GyroStrengthPercent = Math.Max(25, Math.Min(400, settings.Apex4GyroStrengthPercent));
                         settings.Apex4GyroYawStrengthPercent = Math.Max(25, Math.Min(400, settings.Apex4GyroYawStrengthPercent));
                         settings.HapticThresholdPercent = Math.Max(0, Math.Min(95, settings.HapticThresholdPercent));
+                        settings.SpeakerAudioGainPercent = Math.Max(0, Math.Min(200, settings.SpeakerAudioGainPercent));
+                        if (settings.SpeakerAudioOutputDeviceId == null) settings.SpeakerAudioOutputDeviceId = string.Empty;
+                        if (settings.MicrophoneAudioDeviceId == null) settings.MicrophoneAudioDeviceId = string.Empty;
                         if (settings.GameExecutables == null) settings.GameExecutables = new Dictionary<string, string>();
                         if (settings.ExcludedGames == null) settings.ExcludedGames = new List<string>();
                         if (settings.ManualFixAllowedGames == null) settings.ManualFixAllowedGames = new List<string>();
@@ -596,8 +806,16 @@ namespace ApexSenseBridgeTray.Models
         internal static string NormalizeVersion(string version)
         {
             Version parsed;
-            if (string.IsNullOrWhiteSpace(version) ||
-                !Version.TryParse(version.Trim().TrimStart('v', 'V'), out parsed))
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                return null;
+            }
+            string candidate = version.Trim().TrimStart('v', 'V');
+            if (candidate.EndsWith("-pulse", StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = candidate.Substring(0, candidate.Length - "-pulse".Length);
+            }
+            if (!Version.TryParse(candidate, out parsed))
             {
                 return null;
             }

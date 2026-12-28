@@ -25,9 +25,12 @@ inline constexpr std::uint8_t kCmdApplyProfile = 0xA2;
 inline constexpr std::uint8_t kProfileSlotCount = 4;
 inline constexpr std::uint8_t kDeviceType = 0x96;
 inline constexpr std::uint8_t kPhantomBladeZeroDeviceType = 0x98;
+inline constexpr std::uint8_t kCustomEditionDeviceType = 0x99;
 // Official Space Station k6 model IDs: 0x95 is the non-Pro APEX 6.
 [[nodiscard]] constexpr bool isProDeviceType(std::uint8_t deviceType) noexcept {
-    return deviceType == kDeviceType || deviceType == kPhantomBladeZeroDeviceType;
+    return deviceType == kDeviceType ||
+           deviceType == kPhantomBladeZeroDeviceType ||
+           deviceType == kCustomEditionDeviceType;
 }
 inline constexpr std::uint8_t kFeatureHaptic = 0x80;
 inline constexpr std::uint8_t kFeatureTriggerHaptic = 0x10;
@@ -65,6 +68,9 @@ struct TriggerFirmwareEffect {
 
     bool operator==(const TriggerFirmwareEffect&) const = default;
 };
+
+inline constexpr TriggerFirmwareEffect kTriggerParkEffect{kTriggerFirmwareOneShot, 1, 1, 0};
+inline constexpr std::uint16_t kFirmwareReenablesTriggers = 0x9076;
 
 struct FirmwareVersions {
     std::uint16_t main = 0;
@@ -119,6 +125,7 @@ struct ProfileState {
     std::span<const std::uint8_t> report, std::uint8_t command) noexcept;
 [[nodiscard]] std::array<Report, 2> buildMotorEnable(bool realtimeGrips = true);
 [[nodiscard]] std::array<Report, 2> buildTriggerSideEnable(TriggerRoute side);
+[[nodiscard]] Report buildTriggerPark(TriggerRoute side);
 [[nodiscard]] Report buildTriggerEnable(TriggerRoute side);
 [[nodiscard]] Report buildTriggerDisable(TriggerRoute side);
 [[nodiscard]] std::optional<Report> buildTriggerFirmwareEffect(

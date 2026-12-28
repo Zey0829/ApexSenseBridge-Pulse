@@ -40,6 +40,7 @@ bool parseBoundedPercent(const char* text, unsigned minimum, unsigned maximum,
 
 bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
                         std::string& error) {
+    bool rearMapSeen = false;
     for (int i = 2; i < argc; ++i) {
         const std::string_view value = argv[i];
         if (value == "--controller-calibration") {
@@ -62,14 +63,14 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
                     const auto parsed = std::stoul(token);
                     const unsigned minimum = field == 5 || field == 6 ? 25 : 0;
                     const unsigned maximum = field == 7 ? 100 : field >= 5 ? 400 : field >= 3 ? 1 :
-                        field == 2 ? 95 : field == 1 && index != 2 ? 200 : 100;
+                        field == 2 ? 95 : field == 1 || (field == 0 && index == 2) ? 200 : 100;
                     if (parsed < minimum || parsed > maximum) return false;
                     fields[field] = static_cast<unsigned>(parsed);
                 } catch (...) { return false; }
             }
             // Reject trailing separators / extra fields, rather than partial parses.
             if (!input.eof()) return false;
-            if ((index != 1 && (fields[4] != 0 || fields[7] != 100)) ||
+            if ((index == 0 && (fields[4] != 0 || fields[7] != 100)) ||
                 (index == 2 && fields[2] != 0) ||
                 (index != 0 && (fields[5] != 100 || fields[6] != 100))) return false;
             options.controllerCalibrations[index] = ControllerCalibration{
@@ -206,6 +207,31 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
                 error = rangeError;
                 return false;
             }
+        } else if (value == "--audio-routing") {
+            options.speakerAudioRouting = true;
+        } else if (value == "--audio-output") {
+            if (++i >= argc || argv[i][0] == '\0') {
+                error = "--audio-output requires a Windows audio endpoint id.";
+                return false;
+            }
+            options.speakerAudioOutputDeviceId = argv[i];
+            options.speakerAudioOutputExplicit = true;
+        } else if (value == "--audio-gain") {
+            if (++i >= argc ||
+                !parseBoundedPercent(argv[i], 0, 200, options.speakerAudioGainPercent)) {
+                error = "--audio-gain requires an integer percentage from 0 to 200.";
+                return false;
+            }
+            options.speakerAudioGainExplicit = true;
+        } else if (value == "--microphone-routing") {
+            options.microphoneAudioRouting = true;
+        } else if (value == "--microphone-device") {
+            if (++i >= argc || argv[i][0] == '\0') {
+                error = "--microphone-device requires a Windows audio endpoint id.";
+                return false;
+            }
+            options.microphoneAudioDeviceId = argv[i];
+            options.microphoneAudioDeviceExplicit = true;
         } else if (value == "--apex6-haptic-gain") {
             if (++i >= argc) {
                 error = "--apex6-haptic-gain requires an integer percentage from 100 to 200.";
@@ -288,6 +314,27 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
                 return false;
             }
             options.touchpadProfile = *profile;
+        } else if (value == "--touchpad-stick-mode") {
+            if (++i >= argc) {
+                error = "--touchpad-stick-mode requires off, right, center or split.";
+                return false;
+            }
+            const auto mode = asb::dualsense::parseTouchpadStickMode(argv[i]);
+            if (!mode) {
+                error = "Unknown --touchpad-stick-mode. Expected off, right, center or split.";
+                return false;
+            }
+            options.touchpadStickMode = *mode;
+        } else if (value == "--touchpad-stick-buttons") {
+            const auto buttons = ++i < argc
+                ? asb::dualsense::parseTouchpadStickButtons(argv[i])
+                : std::nullopt;
+            if (!buttons) {
+                error = "--touchpad-stick-buttons requires a comma-separated list of "
+                        "M1, M2, M3, M4, LM, RM, FN and TURBO, or all or none.";
+                return false;
+            }
+            options.touchpadStickButtons = *buttons;
         } else if (value == "--view-hold-swipe-up") {
             options.touchpadProfile =
                 asb::dualsense::TouchpadGestureProfile::LegacyViewHoldSwipeUp;
@@ -352,6 +399,17 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
                 error = "--apex-profile requires a profile number from 1 to 4.";
                 return false;
             }
+        } else if (value == "--rear-map") {
+            if (++i >= argc || rearMapSeen ||
+                !asb::platform::rear::parseRearMap(argv[i], options.rearButtonBindings)) {
+                error = "--rear-map expects BUTTON=ACTION pairs separated by commas, once, "
+                        "e.g. M1=R1,M2=L1,M3=R3,M4=L3. Buttons: M1, M2, M3, M4, LM, RM. "
+                        "Actions: None, Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, "
+                        "R3, Create, Options, PS, Touchpad, Mute, DpadUp, DpadDown, DpadLeft, "
+                        "DpadRight.";
+                return false;
+            }
+            rearMapSeen = true;
         } else if (!value.empty() && value.front() != '-' && !options.deviceIndex) {
             try {
                 std::size_t parsedCharacters = 0;
@@ -371,7 +429,10 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
             return false;
         }
     }
-    if (options.hapticThresholdExplicit && !options.routeRumble) {
+    const bool calibrationSupplied = options.controllerCalibrations[0] ||
+                                     options.controllerCalibrations[1] ||
+                                     options.controllerCalibrations[2];
+    if (options.hapticThresholdExplicit && !options.routeRumble && !calibrationSupplied) {
         error = "--haptic-threshold requires --rumble.";
         return false;
     }
@@ -379,17 +440,26 @@ bool parseBridgeOptions(int argc, char** argv, BridgeCommandOptions& options,
         error = "--session-owner-pid requires --session-token.";
         return false;
     }
-    if (options.apex6HapticGainExplicit && !options.routeRumble) {
+    if (options.speakerAudioOutputExplicit && !options.speakerAudioRouting) {
+        error = "--audio-output requires --audio-routing.";
+        return false;
+    }
+    if (options.speakerAudioGainExplicit && !options.speakerAudioRouting) {
+        error = "--audio-gain requires --audio-routing.";
+        return false;
+    }
+    if (options.microphoneAudioDeviceExplicit && !options.microphoneAudioRouting) {
+        error = "--microphone-device requires --microphone-routing.";
+        return false;
+    }
+    if (options.apex6HapticGainExplicit && !options.routeRumble && !calibrationSupplied) {
         error = "--apex6-haptic-gain requires --rumble.";
         return false;
     }
-    if (options.apex6GripDuckExplicit && !options.routeRumble) {
+    if (options.apex6GripDuckExplicit && !options.routeRumble && !calibrationSupplied) {
         error = "--apex6-grip-duck requires --rumble.";
         return false;
     }
-    const bool calibrationSupplied = options.controllerCalibrations[0] ||
-                                     options.controllerCalibrations[1] ||
-                                     options.controllerCalibrations[2];
     if (options.apex6SampleRateHz == 2000 && options.apex6SampleRateExplicit &&
         !options.routeRumble && !calibrationSupplied) {
         error = "--apex6-rate 2000 requires --rumble.";
@@ -411,8 +481,13 @@ std::string_view bridgeCommandUsage() noexcept {
            "[--controller-calibration MODEL:TRIGGER:VIBRATION:THRESHOLD:RUMBLE:RGB:GYRO:YAW[:RGBBRIGHTNESS]] "
            "[--apex4-gyro-strength 25..400] "
            "[--apex4-gyro-yaw-strength 25..400] "
+           "[--audio-routing] [--audio-output WINDOWS_ENDPOINT_ID] [--audio-gain 0..200] "
+           "[--microphone-routing] [--microphone-device WINDOWS_ENDPOINT_ID] "
            "[--verify-virtual-input] [--touchpad-profile NAME] "
+           "[--touchpad-stick-mode off|right|center|split] "
+           "[--touchpad-stick-buttons LIST|all|none] "
            "[--view-hold-swipe-up] [--apex-profile 1..4] "
+           "[--rear-map M1=ACTION,M2=ACTION,...] "
            "[--session-token 32HEX] [--session-owner-pid PID]";
 }
 
@@ -442,6 +517,10 @@ bool applyControllerCalibration(BridgeCommandOptions& options,
     options.apex4GyroStrengthPercent = c.gyro;
     options.apex4GyroYawStrengthPercent = c.gyroYaw;
     if (index == 0) options.apexProfileSlot.reset();
+    if (options.hapticThresholdExplicit && !options.routeRumble) {
+        error = "--haptic-threshold requires grip haptics in the selected calibration.";
+        return false;
+    }
     if (options.apex6HapticGainExplicit && !options.routeRumble) {
         error = "--apex6-haptic-gain requires grip haptics in the selected calibration.";
         return false;

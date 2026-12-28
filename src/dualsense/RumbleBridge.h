@@ -51,6 +51,7 @@ public:
     // synthesized audio-assist grip output.
     void clearAudio();
     void poll();
+    void setStrengthPercent(unsigned percent);
     [[nodiscard]] bool failed() const noexcept;
     [[nodiscard]] std::string error() const;
     [[nodiscard]] RumbleBridgeStats stats() const noexcept;

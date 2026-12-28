@@ -1,9 +1,32 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace ApexSenseBridgeTray.Services
 {
     internal static class ControllerSelection
     {
+        // A single controller must still persist its key so model-specific
+        // settings (such as the Forza telemetry grip calibration) resolve.
+        internal static string DefaultKeyToPersist(
+            string savedKey,
+            IList<DetectedController> controllers,
+            DetectedController selected)
+        {
+            if (controllers == null || controllers.Count == 0) return null;
+            if (!string.IsNullOrEmpty(savedKey))
+            {
+                foreach (var controller in controllers)
+                {
+                    if (string.Equals(controller.Key, savedKey, StringComparison.Ordinal))
+                        return null;
+                }
+            }
+            if (selected == null || !ControllerDetectionService.IsApexModel(selected.Model))
+                return null;
+            return selected.Key;
+        }
+
         internal static string DeviceIndexArgument(string selectedKey)
         {
             return DeviceIndexArgument(selectedKey, ControllerDetectionService.ReadCandidate);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ApexSenseBridge VERSION 1.2.1 LANGUAGES CXX)
+project(ApexSenseBridge VERSION 1.3.0 LANGUAGES CXX)
 set(ASB_RELEASE_LABEL "${PROJECT_VERSION}-pulse")
 add_compile_definitions(ASB_RELEASE_LABEL="${ASB_RELEASE_LABEL}")
 
@@ -24,6 +24,7 @@ add_library(asb_core STATIC
     src/dualsense/DualSenseInput.cpp
     src/dualsense/VirtualDualSenseStartup.cpp
     src/dualsense/TouchpadGestureProfile.cpp
+    src/dualsense/TouchpadStickMapper.cpp
     src/dualsense/ViewTouchpadGesture.cpp
     src/dualsense/AdaptiveTriggerTranslation.cpp
     src/dualsense/AdaptiveTriggerBridge.cpp
@@ -36,9 +37,11 @@ add_library(asb_core STATIC
     src/platform/Apex6InputFusion.cpp
     src/platform/AudioEndpointProtection.cpp
     src/platform/CompetingHapticsEngines.cpp
+    src/platform/HidHideClassFilters.cpp
     src/platform/HidTransport.cpp
     src/platform/PhysicalInputSource.h
     src/platform/SessionControl.cpp
+    src/platform/SessionTuning.cpp
     src/platform/XInputMapping.cpp
     src/flydigi/Apex4Input.cpp
     src/flydigi/Apex4Protocol.cpp
@@ -51,6 +54,9 @@ add_library(asb_core STATIC
     src/flydigi/Apex6Lighting.cpp
     src/flydigi/Apex6Protocol.cpp
     src/flydigi/Apex5Device.cpp
+    src/telemetry/ForzaTelemetry.cpp
+    src/telemetry/ForzaTelemetryRules.cpp
+    src/platform/SpaceStationProcesses.cpp
 )
 target_include_directories(asb_core PUBLIC src)
 
@@ -59,6 +65,7 @@ if(WIN32)
         src/audio/AudioAssist.cpp
         src/platform/windows/WindowsHidTransport.cpp
         src/platform/windows/WindowsAudioEndpointProtection.cpp
+        src/platform/windows/WindowsAudioRouting.cpp
         src/platform/windows/WindowsLibViiperVirtualDualSense.cpp
         src/platform/windows/WindowsVirtualDualSense.cpp
         src/platform/windows/WindowsXInputGamepad.cpp
@@ -66,6 +73,8 @@ if(WIN32)
         src/platform/windows/WindowsPhysicalInputSource.cpp
         src/platform/windows/WindowsRunningProcesses.cpp
         src/platform/windows/WindowsSessionControl.cpp
+        src/platform/windows/WindowsForzaUdpReceiver.cpp
+        src/platform/windows/WindowsSessionTuning.cpp
     )
     target_link_libraries(asb_core PRIVATE setupapi hid cfgmgr32 ws2_32 xinput ole32 mmdevapi)
 else()
@@ -73,12 +82,15 @@ else()
         src/audio/AudioAssist.cpp
         src/platform/UnsupportedHidTransport.cpp
         src/platform/UnsupportedAudioEndpointProtection.cpp
+        src/platform/UnsupportedAudioRouting.cpp
         src/platform/UnsupportedVirtualDualSense.cpp
         src/platform/UnsupportedXInputGamepad.cpp
         src/platform/UnsupportedPhysicalControllerIsolation.cpp
         src/platform/UnsupportedPhysicalInputSource.cpp
         src/platform/UnsupportedRunningProcesses.cpp
         src/platform/UnsupportedSessionControl.cpp
+        src/platform/UnsupportedForzaUdpReceiver.cpp
+        src/platform/UnsupportedSessionTuning.cpp
     )
 endif()
 
@@ -97,6 +109,7 @@ add_executable(ApexSenseBridge
     src/cli/DeviceCommands.cpp
     src/cli/VirtualDualSenseCommand.cpp
     src/cli/BridgeCommand.cpp
+    src/cli/ForzaTelemetryCommand.cpp
     ${ASB_RC_FILE}
 )
 target_link_libraries(ApexSenseBridge PRIVATE asb_core)
@@ -469,10 +482,23 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME touchpad_gesture_profiles COMMAND ApexSenseBridgeTouchpadGestureProfileTests)
 
+    add_executable(ApexSenseBridgeTouchpadStickMapperTests
+        tests/test_touchpad_stick_mapper.cpp
+        src/dualsense/TouchpadStickMapper.cpp
+    )
+    target_include_directories(ApexSenseBridgeTouchpadStickMapperTests PRIVATE src)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeTouchpadStickMapperTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeTouchpadStickMapperTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME touchpad_stick_mapper COMMAND ApexSenseBridgeTouchpadStickMapperTests)
+
     add_executable(ApexSenseBridgeBridgeOptionsTests
         tests/test_bridge_options.cpp
         src/cli/BridgeOptions.cpp
         src/dualsense/TouchpadGestureProfile.cpp
+        src/dualsense/TouchpadStickMapper.cpp
         src/platform/SessionControl.cpp
     )
     target_include_directories(ApexSenseBridgeBridgeOptionsTests PRIVATE src)
@@ -570,6 +596,61 @@ if(BUILD_TESTING)
     add_test(NAME audio_endpoint_identity_guard
              COMMAND ApexSenseBridgeAudioEndpointProtectionTests)
 
+    add_executable(ApexSenseBridgeForzaTelemetryTests
+        tests/test_forza_telemetry.cpp
+    )
+    target_link_libraries(ApexSenseBridgeForzaTelemetryTests PRIVATE asb_core)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeForzaTelemetryTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeForzaTelemetryTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME forza_telemetry COMMAND ApexSenseBridgeForzaTelemetryTests)
+
+    add_executable(ApexSenseBridgeForzaRulesTests
+        tests/test_forza_rules.cpp
+    )
+    target_link_libraries(ApexSenseBridgeForzaRulesTests PRIVATE asb_core)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeForzaRulesTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeForzaRulesTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME forza_rules COMMAND ApexSenseBridgeForzaRulesTests)
+
+    add_executable(ApexSenseBridgeSpaceStationProcessesTests
+        tests/test_space_station_processes.cpp
+    )
+    target_link_libraries(ApexSenseBridgeSpaceStationProcessesTests PRIVATE asb_core)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeSpaceStationProcessesTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeSpaceStationProcessesTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME space_station_processes COMMAND ApexSenseBridgeSpaceStationProcessesTests)
+
+    add_executable(ApexSenseBridgeForzaTelemetryOutputTests
+        tests/test_forza_telemetry_output.cpp
+    )
+    target_link_libraries(ApexSenseBridgeForzaTelemetryOutputTests PRIVATE asb_core)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeForzaTelemetryOutputTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeForzaTelemetryOutputTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME forza_telemetry_output COMMAND ApexSenseBridgeForzaTelemetryOutputTests)
+
+    add_executable(ApexSenseBridgeHidHideClassFilterTests
+        tests/test_hidhide_class_filters.cpp
+        src/platform/HidHideClassFilters.cpp
+    )
+    target_include_directories(ApexSenseBridgeHidHideClassFilterTests PRIVATE src)
+    if(MSVC)
+        target_compile_options(ApexSenseBridgeHidHideClassFilterTests PRIVATE /W4 /permissive- /EHsc)
+    else()
+        target_compile_options(ApexSenseBridgeHidHideClassFilterTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME hidhide_class_filters COMMAND ApexSenseBridgeHidHideClassFilterTests)
     if(WIN32)
         add_test(NAME trigger_position_capture_analysis
                  COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass
@@ -585,6 +666,18 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME session_control_windows
                  COMMAND ApexSenseBridgeSessionControlWindowsTests)
+
+        add_executable(ApexSenseBridgeSessionTuningWindowsTests
+            tests/test_session_tuning.cpp
+        )
+        target_link_libraries(ApexSenseBridgeSessionTuningWindowsTests PRIVATE asb_core)
+        if(MSVC)
+            target_compile_options(ApexSenseBridgeSessionTuningWindowsTests PRIVATE /W4 /permissive- /EHsc)
+        else()
+            target_compile_options(ApexSenseBridgeSessionTuningWindowsTests PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME session_tuning_windows
+                 COMMAND ApexSenseBridgeSessionTuningWindowsTests)
 
         add_executable(ApexSenseBridgeVirtualDualSenseWindowsTests
             tests/test_windows_virtual_dualsense.cpp

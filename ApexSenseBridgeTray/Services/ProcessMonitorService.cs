@@ -19,6 +19,8 @@ namespace ApexSenseBridgeTray.Services
         private readonly EngineSessionManager sessionManager;
         private readonly ExecutableLearningService learningService;
         private readonly TraySettings settings;
+        private readonly Func<PulseTelemetryRoute> telemetrySource;
+        private volatile string lastControllerStatus = "disconnected";
         private readonly Timer pollTimer;
         private readonly bool monitoringEnabled;
         private readonly Dictionary<uint, DateTime> retryCooldowns = new Dictionary<uint, DateTime>();
@@ -80,9 +82,15 @@ namespace ApexSenseBridgeTray.Services
 
         public void RetryPausedStarts()
         {
+            RetryPausedStarts(false);
+        }
+
+        private void RetryPausedStarts(bool keepAnnouncements)
+        {
             lock (retryCooldowns)
             {
-                startRetries.Reset();
+                if (keepAnnouncements) startRetries.ResetRetries();
+                else startRetries.Reset();
                 retryCooldowns.Clear();
             }
             ForceCheck();
@@ -90,10 +98,21 @@ namespace ApexSenseBridgeTray.Services
 
         public void ReportControllerStatus(string status)
         {
+            if (!string.IsNullOrWhiteSpace(status)) lastControllerStatus = status;
             bool sessionInProgress = SessionOwnedElsewhere();
             bool changed;
             lock (retryCooldowns) changed = startRetries.ObserveController(status, sessionInProgress);
-            if (changed) RetryPausedStarts();
+            if (changed) RetryPausedStarts(true);
+        }
+
+        private void OnSessionStarted(string gameTitle, string profileName)
+        {
+            lock (retryCooldowns) startRetries.ClearAnnouncements();
+        }
+
+        private bool IsFailureAnnounced(SupportedGame game, int exitCode, string error)
+        {
+            lock (retryCooldowns) return startRetries.IsAnnounced(GetRetryKey(game), exitCode, error);
         }
 
         private bool SessionOwnedElsewhere()
@@ -106,17 +125,20 @@ namespace ApexSenseBridgeTray.Services
             EngineSessionManager sessionManager,
             ExecutableLearningService learningService,
             TraySettings settings)
-            : this(gameListService, sessionManager, learningService, settings, true) { }
+            : this(gameListService, sessionManager, learningService, settings, true, null) { }
 
         internal ProcessMonitorService(CloudGameListService gameListService,
             EngineSessionManager sessionManager, ExecutableLearningService learningService,
-            TraySettings settings, bool monitoringEnabled)
+            TraySettings settings, bool monitoringEnabled,
+            Func<PulseTelemetryRoute> telemetrySource = null)
         {
             this.gameListService = gameListService;
             this.sessionManager = sessionManager;
             this.learningService = learningService;
             this.settings = settings;
             this.monitoringEnabled = monitoringEnabled;
+            this.telemetrySource = telemetrySource ?? TraySettings.LoadPulseTelemetry;
+            sessionManager.SessionStarted += OnSessionStarted;
 
             if (monitoringEnabled)
             {
@@ -462,6 +484,71 @@ namespace ApexSenseBridgeTray.Services
             var exeTitle = Path.GetFileNameWithoutExtension(exePath);
             var folderName = GetParentFolderName(exePath);
 
+            var telemetry = telemetrySource != null ? telemetrySource() : null;
+            if (GameActivationPolicy.IsTelemetryRoute(
+                    settings, telemetry, fileName, exeTitle, lastControllerStatus))
+            {
+                SupportedGame telemetryGame;
+                string telemetryMatchedBy;
+                if (!TryResolveGame(exePath, exeTitle, folderName, fileName, out telemetryGame, out telemetryMatchedBy))
+                {
+                    telemetryGame = null;
+                    telemetryMatchedBy = null;
+                }
+                if (telemetryGame == null)
+                {
+                    var title = !string.IsNullOrWhiteSpace(exeTitle) ? exeTitle : fileName;
+                    telemetryGame = new SupportedGame
+                    {
+                        Title = title ?? string.Empty,
+                        Normalized = CloudGameListService.Normalize(title ?? string.Empty),
+                        Profile = "standard",
+                        AdaptiveTriggers = true,
+                        HapticFeedback = true
+                    };
+                    telemetryMatchedBy = "telemetry route executable '" + fileName + "'";
+                }
+                if (sessionManager.AutomaticActivationBlocked)
+                {
+                    var recovery = sessionManager.Recovery;
+                    // Keep tracking only the interrupted game's lifetime (and
+                    // launcher PID handoffs). Never start or take over its engine.
+                    if (!IsManualBridgeMode() && telemetryGame != null &&
+                        string.Equals(telemetryGame.Title, recovery.Game, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lock (sessionStateLock)
+                        {
+                            if (!isStoppingDetectedSession)
+                            {
+                                if (!processSession.HasSession) processSession.Start(telemetryGame, pid, exePath);
+                                else if (processSession.IsSameGame(telemetryGame)) processSession.TryAttach(telemetryGame, pid, exePath);
+                            }
+                        }
+                    }
+                    return;
+                }
+                if (GameActivationPolicy.IsExcludedByUser(settings, telemetryGame, exeTitle, folderName, fileName))
+                {
+                    sessionManager.ReportActivationRefused(telemetryGame.Title, "Loc_RefusedExcluded");
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(telemetryMatchedBy))
+                    telemetryMatchedBy = "telemetry route executable '" + fileName + "'";
+
+                if (passiveLearning)
+                {
+                    HandlePassiveLearningDetected(
+                        telemetryGame, pid, exePath, telemetryMatchedBy, detectionSource);
+                }
+                else
+                {
+                    HandleGameDetected(
+                        telemetryGame, pid, exePath, telemetryMatchedBy, detectionStartedAt,
+                        processEventUtc, detectionSource, true, telemetry);
+                }
+                return;
+            }
+
             SupportedGame matchedGame;
             string matchedBy;
             bool matchedByInstallFolder = false;
@@ -675,7 +762,8 @@ namespace ApexSenseBridgeTray.Services
             long detectionStartedAt,
             DateTime? processEventUtc,
             string detectionSource,
-            bool learnExecutable = true)
+            bool learnExecutable = true,
+            PulseTelemetryRoute telemetry = null)
         {
             if (game == null) return;
 
@@ -724,7 +812,9 @@ namespace ApexSenseBridgeTray.Services
                         SpaceStationCoordinator.CloseUiIfRunning();
                         if (!sessionManager.StartSession(
                                 game.Title, game.Profile, settings,
-                                apexProfileSlot, out error, out exitCode))
+                                apexProfileSlot, telemetry,
+                                (code, reason) => IsFailureAnnounced(game, code, reason),
+                                out error, out exitCode))
                         {
                             ScheduleStartRetry(game, pid, exitCode, error);
                             return;
@@ -797,6 +887,7 @@ namespace ApexSenseBridgeTray.Services
             {
                 var now = retryClock();
                 if (!sessionOwnedElsewhere) delay = startRetries.RecordFailure(GetRetryKey(game), exitCode, error, now, pid);
+                startRetries.MarkAnnounced(GetRetryKey(game), exitCode, error);
                 var retryAt = delay.HasValue ? now.Add(delay.Value) : DateTime.MaxValue;
                 retryCooldowns[pid] = retryAt;
                 if (delay.HasValue && delay.Value < StartRetryPolicy.RetryDelay)
@@ -1376,6 +1467,7 @@ namespace ApexSenseBridgeTray.Services
         {
             if (isDisposed) return;
             isDisposed = true;
+            sessionManager.SessionStarted -= OnSessionStarted;
 
             try
             {

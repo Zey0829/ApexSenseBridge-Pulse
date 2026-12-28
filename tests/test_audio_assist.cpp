@@ -8,6 +8,7 @@
 
 #ifdef _WIN32
 #include "dualsense/AdaptiveTriggerBridge.h"
+#include "dualsense/EffectStrength.h"
 #include "dualsense/RumbleBridge.h"
 #include "flydigi/Apex5Device.h"
 #include "flydigi/Apex5Protocol.h"
@@ -165,7 +166,7 @@ void testTriggerArbitrationPolicy() {
     assert(isPersistentAudioNativeTriggerType(0x22));
     assert(isPersistentAudioNativeTriggerType(0x23));
     assert(isPersistentAudioNativeTriggerType(0x27));
-    assert(!isPersistentAudioNativeTriggerType(0x26));
+    assert(isPersistentAudioNativeTriggerType(0x26));
     assert(!isPersistentAudioNativeTriggerType(0x25));
     assert(!isPersistentAudioNativeTriggerType(0x05));
 
@@ -213,12 +214,27 @@ void testTriggerArbitrationPolicy() {
 
     // A transient native effect keeps the trigger for 300 ms and then yields.
     state.reset();
-    std::array<std::uint8_t, 11> transient = makeAudioTriggerEffect(TriggerSide::Left, 0.5, 100);
+    std::array<std::uint8_t, 11> transient{};
+    transient[0] = 0x25;
+    transient[1] = static_cast<std::uint8_t>(kAudioTriggerMask & 0xFFU);
+    transient[2] = static_cast<std::uint8_t>((kAudioTriggerMask >> 8U) & 0xFFU);
     assert(!state.observeNative(transient, start, true));
     assert(!state.nativePersistent);
     const auto transientExpired = start + transientNs + 1;
     assert(!state.nativeActive(transientExpired));
     assert(state.updateSynthetic(TriggerSide::Left, transientExpired, true, 0.5, 100).has_value());
+
+    // 0x26 is an armed zone profile on the bridge: it stays owned past the
+    // transient window until a real release arrives.
+    state.reset();
+    std::array<std::uint8_t, 11> vibrate{};
+    vibrate[0] = kAudioTriggerVibrationType;
+    vibrate[1] = static_cast<std::uint8_t>(kAudioTriggerMask & 0xFFU);
+    vibrate[2] = static_cast<std::uint8_t>((kAudioTriggerMask >> 8U) & 0xFFU);
+    vibrate[3] = 0x36;
+    assert(!state.observeNative(vibrate, start, true));
+    assert(state.nativePersistent);
+    assert(state.nativeActive(afterLong));
 
     // An untranslatable native frame while the synthetic effect is latched
     // asks the caller to send Normal first and clears the synthetic latch.
@@ -229,7 +245,28 @@ void testTriggerArbitrationPolicy() {
     unknown[1] = 0x01;
     assert(state.observeNative(unknown, start + 1, false));
     assert(!state.ownActive);
-    assert(!state.updateSynthetic(TriggerSide::Left, start + 2, true, 0.5, 100));
+    assert(!state.updateSynthetic(TriggerSide::Left, start + 40'000'000LL, true, 0.5, 100));
+
+    // Interleaved empty blocks are keep-alives on the bridge and must leave a
+    // latched synthetic effect and its state alone.
+    state.reset();
+    assert(state.updateSynthetic(TriggerSide::Left, start, true, 0.5, 100).has_value());
+    std::array<std::uint8_t, 11> empty{};
+    assert(!state.observeNative(empty, start + 1, false));
+    assert(state.ownActive);
+    assert(!state.nativeOwns);
+    const auto continued =
+        state.updateSynthetic(TriggerSide::Left, start + 40'000'000LL, true, 0.9, 100);
+    assert(continued.has_value() && (*continued)[0] == kAudioTriggerVibrationType);
+
+    // An untranslatable zero-mask frame is still untranslatable: release the
+    // synthetic latch and ask the caller for Normal first.
+    state.reset();
+    assert(state.updateSynthetic(TriggerSide::Left, start, true, 0.5, 100).has_value());
+    std::array<std::uint8_t, 11> unknownZero{};
+    unknownZero[0] = 0x7F;
+    assert(state.observeNative(unknownZero, start + 1, false));
+    assert(!state.ownActive);
 
     // 33 ms throttle, dedup and release paths.
     state.reset();
@@ -606,6 +643,98 @@ void testSyntheticFramesBypassNativeState() {
            static_cast<std::uint8_t>(TriggerMode::SniperBreak));
 }
 
+void testSyntheticTriggerStrengthFollowsLiveTuning() {
+    using namespace asb;
+    using namespace asb::audio;
+
+    auto* transport = new FakeTransport();
+    flydigi::Apex5Device device{flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    dualsense::AdaptiveTriggerBridge bridge(device, 100, true);
+
+    // Seed a native raw effect so a stale replay would be observable.
+    dualsense::DualSenseFeedback native{};
+    native.kind = dualsense::FeedbackKind::HidOutput;
+    native.enableBits1 = 0x08;
+    native.leftTriggerEffect = {1, 25, 40};
+    bridge.handle(native);
+    assert(transport->writes.back()[7] == static_cast<std::uint8_t>(TriggerMode::Race));
+    const auto nativeStats = bridge.stats();
+
+    dualsense::DualSenseFeedback synthetic{};
+    synthetic.kind = dualsense::FeedbackKind::HidOutput;
+    synthetic.synthetic = true;
+    synthetic.enableBits1 = 0x08;
+    synthetic.leftTriggerEffect = makeAudioTriggerEffect(TriggerSide::Left, 0.4, 100);
+    bridge.handle(synthetic);
+    assert(transport->writes.back()[7] ==
+           static_cast<std::uint8_t>(TriggerMode::RecoilRattle));
+    assert(transport->writes.back()[10] == 40);
+
+    // Live trigger strength must rescale the synthetic effect, not replay the
+    // previous native raw command over it.
+    bridge.setStrengthPercent(50);
+    assert(transport->writes.back()[7] ==
+           static_cast<std::uint8_t>(TriggerMode::RecoilRattle));
+    assert(transport->writes.back()[10] == 20);
+
+    // Trigger-off arrives as strength 0, and restoring strength resumes the
+    // synthetic effect while preserving native diagnostics.
+    bridge.setStrengthPercent(0);
+    assert(transport->writes.back()[7] ==
+           static_cast<std::uint8_t>(TriggerMode::Normal));
+    bridge.setStrengthPercent(100);
+    assert(transport->writes.back()[7] ==
+           static_cast<std::uint8_t>(TriggerMode::RecoilRattle));
+    assert(transport->writes.back()[10] == 40);
+
+    const auto afterSyntheticStrength = bridge.stats();
+    assert(afterSyntheticStrength.lastActiveLeftDualSenseType ==
+           nativeStats.lastActiveLeftDualSenseType);
+    assert(afterSyntheticStrength.lastActiveLeftCommand ==
+           nativeStats.lastActiveLeftCommand);
+    assert(afterSyntheticStrength.translated == nativeStats.translated);
+
+    synthetic.leftTriggerEffect = makeNormalAudioTriggerEffect();
+    bridge.handle(synthetic);
+    assert(transport->writes.back()[7] ==
+           static_cast<std::uint8_t>(TriggerMode::Normal));
+    const auto writesAfterRelease = transport->writes.size();
+    bridge.setStrengthPercent(50);
+    assert(transport->writes.size() == writesAfterRelease);
+}
+
+void testAudioGripObeysLiveStrengthAndMute() {
+    using namespace asb;
+    using namespace asb::audio;
+
+    auto* transport = new FakeTransport();
+    flydigi::Apex5Device device{flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    dualsense::RumbleBridge bridge(device, {}, 100);
+    bridge.handle(makeAudioHapticFeedback({1.0, 0.5}, 100));
+    assert(transport->writes.back()[3] == flydigi::kCmdSetRumble);
+    const auto fullLow = transport->writes.back()[5];
+    const auto fullHigh = transport->writes.back()[6];
+    assert(fullLow > 0 && fullHigh > 0);
+
+    bridge.setStrengthPercent(50);
+    assert(transport->writes.back()[5] ==
+           dualsense::scaleRumbleStrength(fullLow, 50));
+    assert(transport->writes.back()[6] ==
+           dualsense::scaleRumbleStrength(fullHigh, 50));
+
+    // Grip mute is delivered as zero vibration strength.
+    bridge.setStrengthPercent(0);
+    assert(transport->writes.back()[5] == 0 && transport->writes.back()[6] == 0);
+
+    bridge.setStrengthPercent(100);
+    assert(transport->writes.back()[5] == fullLow);
+    assert(transport->writes.back()[6] == fullHigh);
+}
+
 void testRumbleClearAudioIsImmediate() {
     using namespace asb;
     using namespace asb::audio;
@@ -666,6 +795,8 @@ int main() {
 #ifdef _WIN32
     testAdaptiveBridgeConsumesSyntheticFrames();
     testSyntheticFramesBypassNativeState();
+    testSyntheticTriggerStrengthFollowsLiveTuning();
+    testAudioGripObeysLiveStrengthAndMute();
     testRumbleClearAudioIsImmediate();
 #endif
     testAudioAssistIdleObject();

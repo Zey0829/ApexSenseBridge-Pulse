@@ -56,7 +56,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($updatePath, [ref]$tokens, [ref]$parseErrors)
 Assert-Contract ($parseErrors.Count -eq 0) "update-app.ps1 does not parse"
-$wanted = @("ConvertTo-VersionField", "Test-SetupProductName", "Test-SameReleaseVersion")
+$wanted = @("ConvertTo-VersionField", "Test-SetupProductName", "Test-SameReleaseVersion", "Test-ProjectTestSignature")
 $functionAsts = @($ast.FindAll({
     param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
 }, $false) | Where-Object { $_.Name -in $wanted })
@@ -70,6 +70,31 @@ try {
         (($functionAsts | ForEach-Object { $_.Extent.Text }) -join "`r`n"),
         (New-Object Text.UTF8Encoding($false)))
     . $loadedPath
+
+    $fingerprintPattern = '(?i:ProjectTestCertificateSha256\s*=\s*)"([0-9A-F]{64})"'
+    $scriptFingerprint = [Regex]::Match($updateText, $fingerprintPattern).Groups[1].Value
+    $sharedFingerprint = [Regex]::Match($securityText, $fingerprintPattern).Groups[1].Value
+    Assert-Contract ($scriptFingerprint -and $scriptFingerprint -ceq $sharedFingerprint) `
+        "update-app.ps1 and ReleaseSecurity do not pin the same project test certificate"
+    $projectTestCertificateSha256 = $scriptFingerprint
+
+    $fixtureBytes = [IO.File]::ReadAllBytes((Join-Path $projectRoot "tests\fixtures\project-test-signed.bin"))
+    $signedFixture = Join-Path $testRoot "signed.exe"
+    [IO.File]::WriteAllBytes($signedFixture, $fixtureBytes)
+    Assert-Contract (Test-ProjectTestSignature (Get-AuthenticodeSignature -LiteralPath $signedFixture)) `
+        "a file signed with the project test certificate must be accepted"
+    $peOffset = [BitConverter]::ToInt32($fixtureBytes, 0x3C)
+    $directoryOffset = if ([BitConverter]::ToUInt16($fixtureBytes, $peOffset + 24) -eq 0x20B) { 112 } else { 96 }
+    $certificateTable = [BitConverter]::ToInt32($fixtureBytes, $peOffset + 24 + $directoryOffset + 32)
+    foreach ($offset in @(5000, ($certificateTable + 1648), ($certificateTable + 2108))) {
+        $altered = [byte[]]$fixtureBytes.Clone()
+        $altered[$offset] = $altered[$offset] -bxor 0x55
+        $alteredPath = Join-Path $testRoot "altered-$offset.exe"
+        [IO.File]::WriteAllBytes($alteredPath, $altered)
+        Assert-Contract (-not (Test-ProjectTestSignature (Get-AuthenticodeSignature -LiteralPath $alteredPath))) `
+            "a file altered at offset $offset must be rejected"
+    }
+    Assert-Contract (-not (Test-ProjectTestSignature $null)) "a missing signature must be rejected"
 
     $padding = " " * 45
     $nul = [string][char]0
@@ -89,7 +114,10 @@ try {
         "ApexSenseBridge",
         ("ApexSenseBridge" + $padding),
         ("ApexSenseBridge" + $nul + $nul),
-        ("  apexsensebridge " + $nul + " ")
+        ("  apexsensebridge " + $nul + " "),
+        "ApexSenseBridge Pulse",
+        ("ApexSenseBridge Pulse" + $padding),
+        ("  apexsensebridge pulse " + $nul + " ")
     )) {
         Assert-Contract (Test-SetupProductName $accepted) "padded product name rejected: [$accepted]"
     }
@@ -99,6 +127,7 @@ try {
         $padding,
         "ApexSenseBridgeTray",
         ("ApexSenseBridge Setup" + $padding),
+        "ApexSenseBridge Pulse Extra",
         "Apex SenseBridge",
         ("ApexSenseBridge" + $nul + "Tray"),
         ("USBip" + $padding)
@@ -110,7 +139,9 @@ try {
         @(("1.0.2" + $padding), "1.0.2"),
         @(("1.0.2" + $padding), "v1.0.2"),
         @(("1.0.2" + $nul + $padding), "1.0.2"),
-        @(" 1.0.2.0 ", " V1.0.2 ")
+        @(" 1.0.2.0 ", " V1.0.2 "),
+        @("1.3.0-pulse", "v1.3.0-pulse"),
+        @("1.3.0", "v1.3.0-pulse")
     )) {
         Assert-Contract (Test-SameReleaseVersion $pair[0] $pair[1]) `
             "padded version rejected: [$($pair[0])] vs [$($pair[1])]"
@@ -121,6 +152,7 @@ try {
         @(("2.0.2" + $padding), "1.0.2"),
         @(("1.0" + $padding), "1.0.2"),
         @(("garbage" + $padding), "1.0.2"),
+        @("1.2.1-pulse", "v1.3.0-pulse"),
         @("", "1.0.2"),
         @("1.0.2", "garbage")
     )) {
@@ -128,8 +160,12 @@ try {
             "wrong version accepted: [$($pair[0])] vs [$($pair[1])]"
     }
 
-    $innoFixture = Join-Path $projectRoot "third_party\prerequisites\USBip-0.9.8.0-x64.exe"
-    Assert-Contract (Test-Path -LiteralPath $innoFixture -PathType Leaf) "the Inno Setup fixture is missing"
+    $innoFixture = @(
+        (Join-Path $projectRoot "third_party\prerequisites\USBip-0.9.8.0-x64.exe"),
+        (Join-Path $projectRoot "dist\stage\Drivers\USBip-0.9.8.0-x64.exe"),
+        (Join-Path $projectRoot "dist\runtime-1.3.0-pulse\Drivers\USBip-0.9.8.0-x64.exe")
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    Assert-Contract (-not [string]::IsNullOrWhiteSpace($innoFixture)) "the Inno Setup fixture is missing"
     $genuine = (Get-Item -LiteralPath $innoFixture).VersionInfo
     Assert-Contract ($genuine.ProductName.Length -gt "USBip".Length -and $genuine.ProductName -ne "USBip") `
         "a genuine Inno Setup binary no longer shows the padding this contract is about"

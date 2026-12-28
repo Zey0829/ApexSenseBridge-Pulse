@@ -32,9 +32,21 @@
     "test drive"
   ],
   "forced_official_executables": [
-    "ForzaHorizon6.exe",
     "F1_24.exe"
   ],
+  "telemetry_enabled": true,
+  "telemetry_executables": [
+    "ForzaHorizon4.exe",
+    "ForzaHorizon5.exe",
+    "ForzaHorizon6.exe",
+    "forza_gaming.desktop.x64_release_final.exe",
+    "forza_steamworks_release_final.exe",
+    "ForzaMotorsport7.exe"
+  ],
+  "telemetry_udp_port": 5301,
+  "telemetry_top_gear": 0,
+  "telemetry_redline_percent": 92,
+  "telemetry_redline_release_percent": 85,
   "forced_passthrough_executables": [
     "xcx.exe",
     "fefw.exe",
@@ -54,6 +66,10 @@
     "The values above are first-run defaults: once tray_settings.json exists, the Tray switches for Audio Assist, Automatic detection and Automatic routing are preserved across launcher restarts.",
     "Official-route and passthrough executables are added to ASB Tray ExcludedGames before Tray starts when Automatic routing is on. Tray reads settings only at startup; changing the switch in the Tray updates ExcludedGames immediately for the running Tray.",
     "Community games are detected by ASB Tray itself (AutoDetectGames=true by default), with AudioAssist=true so the engine receives --audio-assist.",
-    "Edit force_community_executables or forced_official_executables if a particular game should override the default."
+    "Edit force_community_executables or forced_official_executables if a particular game should override the default.",
+    "Forza Data Out must target 127.0.0.1 on telemetry_udp_port (default 5301). Disable the Flydigi Space Station official Forza adaptive-trigger module while using the telemetry route so only one process writes the trigger channel.",
+    "telemetry_top_gear (0..12, default 0) suppresses the redline shift hint at or above that gear; Forza Data Out does not report the car's gear count, so 0 disables suppression until you set that car's highest gear manually.",
+    "Telemetry-route executables in telemetry_executables take priority over official-route exclusions: their title, Steam id and executable aliases (including matched supported_games.json entries) are recorded in pulse_state.json telemetry.exclusions. While telemetry_enabled and PulseTelemetryRouting are on, those aliases stay out of ASB Tray ExcludedGames and the games use the direct telemetry engine command. Turning the telemetry route off adds the aliases back so the games return to the official Space Station route; the bridge does not fall back to bridge-triggers for them.",
+    "Explicit force_community_executables wins over telemetry_executables: matching entries are removed from the telemetry route and are never auto-excluded."
   ]
 }

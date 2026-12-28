@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, for example v1.1.0. Leave empty for a plain test run.'
+        description: 'Release tag, for example v1.2.0. Leave empty for a plain test run.'
         required: false
         default: ''
         type: string
@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   build-and-release:
+    if: github.repository == 'ReynArts/ApexSenseBridge'
     runs-on: windows-2022
     env:
       RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
@@ -60,7 +61,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.26.5'
+          go-version: '1.27.2'
           cache: false
 
       - name: Validate SignPath configuration
@@ -225,7 +226,7 @@ jobs:
       - name: Extract Release Notes from CHANGELOG
         shell: powershell
         run: |
-          $raw = Get-Content -LiteralPath "CHANGELOG.md" -Raw
+          $raw = Get-Content -LiteralPath "CHANGELOG.md" -Raw -Encoding UTF8
           $tag = $env:RELEASE_TAG
           if ([string]::IsNullOrWhiteSpace($tag) -and $env:GITHUB_REF -and $env:GITHUB_REF.StartsWith("refs/tags/")) {
             $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
@@ -257,7 +258,12 @@ jobs:
           }
           $notes = ($extracted -join [Environment]::NewLine).Trim()
           if ($env:GITHUB_EVENT_NAME -ne 'push') {
-            $notice = "> **This release is signed with a self-signed test certificate.** Windows shows the publisher as an unknown test certificate and SmartScreen may warn on first launch. Verify the downloads against ``SHA256SUMS.txt``. Releases signed by SignPath Foundation start with 1.1.1, and updating from this version to a signed release is supported."
+            $notice = "> **This release is signed with a self-signed test certificate.** Windows shows the publisher as an unknown test certificate and SmartScreen may warn on first launch. Verify the downloads against ``SHA256SUMS.txt``. Releases signed by SignPath Foundation will follow once its certificate is issued, and updating from this version to a signed release is supported."
+            if ($cleanTag -match '^1\.2\.\d+$') {
+              $notice += [Environment]::NewLine + ">" + [Environment]::NewLine + "> **Updating from 1.1.0 or older:** the update button says that the installer's identity could not be verified, then opens this page. This is expected: 1.1.0 only accepts certificates that Windows trusts. Download ``ApexSenseBridge-Setup.exe`` below and run it over your current version; your settings are kept. From 1.2.0 on, the update button also accepts the project's own certificate."
+              $sums = @(Get-Content -LiteralPath "dist/SHA256SUMS.txt" | Where-Object { $_ -notmatch 'ApexSenseBridge-Update\.zip$' })
+              [System.IO.File]::WriteAllLines("$PWD/dist/SHA256SUMS.txt", $sums, (New-Object System.Text.UTF8Encoding($false)))
+            }
             $notes = $notice + [Environment]::NewLine + [Environment]::NewLine + $notes
           }
           [System.IO.File]::WriteAllText("dist/release-notes.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
@@ -273,12 +279,12 @@ jobs:
           files: |
             dist/ApexSenseBridge-Setup.exe
             dist/ApexSenseBridge-Portable.zip
-            dist/ApexSenseBridge-Update.zip
+            ${{ !startsWith(env.RELEASE_TAG, 'v1.2.') && 'dist/ApexSenseBridge-Update.zip' || '' }}
             dist/*.pext
             dist/SHA256SUMS.txt
           generate_release_notes: false
           draft: false
-          prerelease: ${{ env.RELEASE_TAG == 'v1.0.2' || contains(env.RELEASE_TAG, '-') }}
+          prerelease: ${{ env.RELEASE_TAG == 'v1.0.2' || (contains(env.RELEASE_TAG, '-') && !endsWith(env.RELEASE_TAG, '-pulse')) }}
 
   # Releases created with GITHUB_TOKEN do not trigger a separate release workflow.
   # Call it explicitly after publication; manual publications use its release event.

@@ -31,6 +31,11 @@ namespace ApexSenseBridgeTray
         private readonly ProcessMonitorService monitorService;
         private readonly UpdateCheckerService updateChecker;
         private readonly ControllerDetectionService controllerDetection;
+        private readonly List<AudioDeviceEntry> audioPlaybackDevices = new List<AudioDeviceEntry>();
+        private readonly List<AudioDeviceEntry> audioRecordingDevices = new List<AudioDeviceEntry>();
+        private bool updatingAudioSettings;
+        private bool audioDevicesLoading;
+        private string audioDevicesError;
 
         private readonly List<GameItemViewModel> allGameViewModels = new List<GameItemViewModel>();
         private readonly ObservableCollection<GameItemViewModel> filteredGames = new ObservableCollection<GameItemViewModel>();
@@ -41,6 +46,11 @@ namespace ApexSenseBridgeTray
         private readonly GamepadNavigationService gamepadNav;
         private int currentTabIndex = 0;
         private int selectedGameIndex = -1;
+        private GameItemViewModel detailCoverViewModel;
+        private bool coverRefreshPending;
+        private bool initialControllerStatus = true;
+        private bool windowClosed;
+        private const int CoverPrefetchRows = 2;
         private bool updatingEffectSettings;
         private bool preparedLaunchPending;
         private bool viewInitialized;
@@ -70,6 +80,7 @@ namespace ApexSenseBridgeTray
             LstGames.ItemsSource = filteredGames;
             LstLearned.ItemsSource = filteredLearned;
             if (LstDashboardFeatured != null) LstDashboardFeatured.ItemsSource = dashboardFeaturedGames;
+            if (ScrollCertified != null) ScrollCertified.ScrollChanged += OnCertifiedScrollChanged;
 
             gamepadNav = new GamepadNavigationService(this);
             gamepadNav.TabCycleRequested += OnGamepadTabCycle;
@@ -84,6 +95,7 @@ namespace ApexSenseBridgeTray
             gamepadNav.DirectionNavigated += dir => { };
             PreviewKeyDown += OnWindowPreviewKeyDown;
             Loaded += (sender, args) => ScheduleSupportHint();
+            Loaded += async (sender, args) => await RefreshAudioDevicesAsync();
 
             UpdateGamepadHudVisibility(gamepadNav.IsGamepadActive);
             UpdateGamepadConnectionVisibility(gamepadNav.IsControllerConnected);
@@ -91,36 +103,31 @@ namespace ApexSenseBridgeTray
 
             if (learningService != null)
             {
-                learningService.StateChanged += () => Dispatcher.BeginInvoke(new Action(() => { LoadLearnedItems(); UpdateExecutableChoices(); }));
+                learningService.StateChanged += OnLearningStateChanged;
             }
 
             if (sessionManager != null)
             {
-                sessionManager.SessionStarted += (game, profile) => Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus));
-                sessionManager.SessionStopped += reason => Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus));
-                sessionManager.SessionError += err => Dispatcher.BeginInvoke(new Action(UpdateDashboardStatus));
+                sessionManager.SessionStarted += OnSessionStarted;
+                sessionManager.SessionStopped += OnSessionStopped;
+                sessionManager.SessionError += OnSessionError;
             }
 
             if (gameListService != null)
             {
-                gameListService.GamesUpdated += () => Dispatcher.BeginInvoke(new Action(LoadGames));
+                gameListService.GamesUpdated += OnGamesUpdated;
             }
 
             LoadGames();
             LoadLearnedItems();
             UpdateDashboardStatus();
+            PopulateAudioDeviceCombos();
             UpdateSettingsView();
 
             controllerDetection = new ControllerDetectionService();
             controllerDetection.Select(settings != null ? settings.SelectedControllerKey : null);
-            controllerDetection.ControllersChanged += () => Dispatcher.BeginInvoke(new Action(OnControllersChanged));
-            bool initialControllerStatus = true;
-            controllerDetection.StatusChanged += status =>
-            {
-                if (!initialControllerStatus) monitorService?.ReportControllerStatus(status);
-                initialControllerStatus = false;
-                Dispatcher.BeginInvoke(new Action(() => UpdateControllerStatus(status)));
-            };
+            controllerDetection.ControllersChanged += OnDetectionControllersChanged;
+            controllerDetection.StatusChanged += OnDetectionStatusChanged;
             UpdateControllerStatus("disconnected");
             statusTimer.Tick += (s, e) => { UpdateDashboardStatus(); UpdateClock(); };
             UpdateClock();
@@ -146,28 +153,65 @@ namespace ApexSenseBridgeTray
                 SetCurrentTab(0);
             }
 
-            LocalizationManager.LanguageChanged += () =>
+            LocalizationManager.LanguageChanged += OnLanguageChanged;
+        }
+
+        private void PostToUi(Action action)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                Dispatcher.BeginInvoke(new Action(() =>
+                if (!windowClosed) action();
+            }));
+        }
+
+        private void OnLearningStateChanged()
+        {
+            PostToUi(() =>
+            {
+                LoadLearnedItems();
+                UpdateExecutableChoices();
+            });
+        }
+
+        private void OnSessionStarted(string game, string profile) => PostToUi(UpdateDashboardStatus);
+
+        private void OnSessionStopped(string reason) => PostToUi(UpdateDashboardStatus);
+
+        private void OnSessionError(string error) => PostToUi(UpdateDashboardStatus);
+
+        private void OnGamesUpdated() => PostToUi(LoadGames);
+
+        private void OnDetectionControllersChanged() => PostToUi(OnControllersChanged);
+
+        private void OnDetectionStatusChanged(string status)
+        {
+            if (!initialControllerStatus) monitorService?.ReportControllerStatus(status);
+            initialControllerStatus = false;
+            PostToUi(() => UpdateControllerStatus(status));
+        }
+
+        private void OnLanguageChanged()
+        {
+            PostToUi(() =>
+            {
+                try
                 {
-                    try
+                    ApplyFilter();
+                    ApplyLearnedFilter();
+                    foreach (var item in allGameViewModels)
                     {
-                        ApplyFilter();
-                        ApplyLearnedFilter();
-                        foreach (var item in allGameViewModels)
-                        {
-                            item.RefreshLocalization();
-                        }
-                        UpdateTabTitles();
-                        UpdateDashboardStatus();
-                        UpdateSettingsView();
-                        UpdateDetailPane();
-                        UpdateControllerStatus(lastControllerStatus);
-                        UpdateContextualGamepadHints();
+                        item.RefreshLocalization();
                     }
-                    catch { }
-                }));
-            };
+                    UpdateTabTitles();
+                    UpdateDashboardStatus();
+                    PopulateAudioDeviceCombos();
+                    UpdateSettingsView();
+                    UpdateDetailPane();
+                    UpdateControllerStatus(lastControllerStatus);
+                    UpdateContextualGamepadHints();
+                }
+                catch { }
+            });
         }
 
         #region Gamepad Handling
@@ -194,6 +238,7 @@ namespace ApexSenseBridgeTray
         private void OnGamepadModeChanged(bool isGamepad)
         {
             isGamepadMode = isGamepad;
+            Resources["FocusRingOpacity"] = isGamepad ? 1.0 : 0.0;
             UpdateGamepadHudVisibility(isGamepad);
             if (isGamepad) InitTabNavigation();
             else ClearAllNavHighlights();
@@ -465,8 +510,8 @@ namespace ApexSenseBridgeTray
             var items = new FrameworkElement[]
             {
                 TileSettingAutoDetect, TileSettingAdaptive, TileSettingHaptic,
-                TileSettingAudioAssist, TileSettingPulseRouting,
-                TileSettingNotifications, TileSettingVersionStats, TileSettingLanguage,
+                TileSettingAudioAssist, TileSettingPulseRouting, TileSettingPulseTelemetry,
+                TileSettingNotifications, TileSettingRecentGames, TileSettingLanguage,
                 BtnOpenControllerTest, BtnPreparedLaunch, BtnReportBug, BtnCheckUpdates
             }.Where(item => item != null);
             return (navigableOnly ? items.Where(IsNavigable) : items).ToArray();
@@ -477,8 +522,9 @@ namespace ApexSenseBridgeTray
             // Only the capabilities of the identified controller are shown (and therefore navigable).
             var items = new FrameworkElement[]
             {
-                TileSettingSyncLightbar, RowLightbarBrightness, TileSettingZoneEmulation, TileSettingApex6Rate2kHz, RowTriggerStrength, RowVibrationStrength,
-                RowGyroStrength, RowGyroYawStrength, RowVibrationThreshold, RowGripVibrations
+                TileSettingSyncLightbar, RowLightbarBrightness, TileSettingZoneEmulation, TileSettingApex6Rate2kHz, TileStickTouchpadMode, TileStickTouchpadButton, RowTriggerStrength, RowVibrationStrength,
+                RowGyroStrength, RowGyroYawStrength, RowVibrationThreshold, RowGripVibrations,
+                TileSpeakerAudioRouting, RowAudioGain, TileMicrophoneAudioRouting
             }.Where(item => item != null);
             return (navigableOnly ? items.Where(IsNavigable) : items).ToArray();
         }
@@ -500,6 +546,7 @@ namespace ApexSenseBridgeTray
             if (row == RowGyroStrength) return SliderApex4GyroStrength;
             if (row == RowGyroYawStrength) return SliderApex4GyroYawStrength;
             if (row == RowVibrationThreshold) return SliderVibrationThreshold;
+            if (row == RowAudioGain) return SliderAudioGain;
             return null;
         }
 
@@ -1047,13 +1094,18 @@ namespace ApexSenseBridgeTray
                 else if (item == TileSettingHaptic) OnSettingHapticToggled(null, null);
                 else if (item == TileSettingAudioAssist) OnSettingAudioAssistToggled(null, null);
                 else if (item == TileSettingPulseRouting) OnSettingPulseRoutingToggled(null, null);
+                else if (item == TileSettingPulseTelemetry) OnSettingPulseTelemetryToggled(null, null);
                 else if (item == TileSettingNotifications) OnSettingNotificationsToggled(null, null);
-                else if (item == TileSettingVersionStats) OnSettingVersionStatsToggled(null, null);
+                else if (item == TileSettingRecentGames) OnSettingRecentGamesToggled(null, null);
                 else if (item == TileSettingSyncLightbar) OnSettingSyncLightbarToggled(null, null);
                 else if (item == TileSettingZoneEmulation) OnSettingZoneEmulationToggled(null, null);
                 else if (item == TileSettingApex6Rate2kHz) OnSettingApex6Rate2kHzToggled(null, null);
                 else if (item == TileSettingLanguage) OpenLanguagePicker();
                 else if (item == RowGripVibrations) ToggleGripVibrations();
+                else if (item == TileStickTouchpadMode) OnStickTouchpadModeClick(null, null);
+                else if (item == TileStickTouchpadButton) OnStickTouchpadButtonClick(null, null);
+                else if (item == TileSpeakerAudioRouting) ToggleSpeakerAudioRouting();
+                else if (item == TileMicrophoneAudioRouting) ToggleMicrophoneAudioRouting();
                 else if (item is Button button) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 // Keep the focus ring on the same element after a toggle changed which rows are visible.
                 if (item != null)
@@ -1091,7 +1143,7 @@ namespace ApexSenseBridgeTray
         {
             if (currentTabIndex == 0)
             {
-                if (ScrollDashboardShelf != null)
+                if (dashboardFeaturedGames.Count > 0 && ScrollDashboardShelf != null)
                 {
                     ScrollDashboardShelf.ScrollToHorizontalOffset(
                         Math.Max(0, ScrollDashboardShelf.HorizontalOffset + deltaY));
@@ -1148,7 +1200,12 @@ namespace ApexSenseBridgeTray
                 {
                     SelectGame(0);
                 }
+                else
+                {
+                    EnsureSelectedGameVisible();
+                }
             }
+            ScheduleCoverRefresh();
             if (isGamepadMode) InitTabNavigation();
         }
 
@@ -1244,7 +1301,6 @@ namespace ApexSenseBridgeTray
             int connectedControllers = controllerDetection != null ? controllerDetection.CandidateCount : 0;
             bool hasChoice = connectedControllers > 1;
 
-            Brush activeStroke = (Brush)FindResource("PlayStationBlue");
             Brush mutedStroke = (Brush)FindResource("TextMuted");
             Brush activeText = (Brush)FindResource("TextPrimary");
 
@@ -1287,14 +1343,8 @@ namespace ApexSenseBridgeTray
             {
                 IconHeaderChevron.Visibility = hasChoice ? Visibility.Visible : Visibility.Collapsed;
             }
-            if (IconHeaderController != null)
-            {
-                IconHeaderController.Stroke = isConnected ? activeStroke : mutedStroke;
-            }
             if (BadgeHeaderController != null)
             {
-                BadgeHeaderController.BorderThickness = new Thickness(0);
-                BadgeHeaderController.BorderBrush = Brushes.Transparent;
                 if (isConnected)
                 {
                     BadgeHeaderController.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x00, 0x70, 0xD1));
@@ -1309,7 +1359,7 @@ namespace ApexSenseBridgeTray
 
         private static readonly Dictionary<string, ImageSource> controllerHeroCache = new Dictionary<string, ImageSource>();
 
-        private static ImageSource LoadControllerHero(string asset)
+        internal static ImageSource LoadControllerHero(string asset)
         {
             ImageSource cached;
             if (controllerHeroCache.TryGetValue(asset, out cached)) return cached;
@@ -1368,13 +1418,11 @@ namespace ApexSenseBridgeTray
         {
             if (settings == null) return;
             var list = controllerDetection.Controllers;
-            if (list.Count < 2) return;
-            string saved = settings.SelectedControllerKey ?? string.Empty;
-            foreach (var controller in list)
-                if (string.Equals(controller.Key, saved, StringComparison.Ordinal)) return;
-            var selected = controllerDetection.SelectedController;
-            if (selected == null || !ControllerDetectionService.IsApexModel(selected.Model)) return;
-            settings.SelectedControllerKey = selected.Key;
+            if (list.Count == 0) return;
+            string key = ControllerSelection.DefaultKeyToPersist(
+                settings.SelectedControllerKey, list, controllerDetection.SelectedController);
+            if (key == null) return;
+            settings.SelectedControllerKey = key;
             settings.Save();
         }
 
@@ -1443,18 +1491,9 @@ namespace ApexSenseBridgeTray
                 string readable = null;
                 if (!string.IsNullOrWhiteSpace(reason))
                 {
-                    readable = reason.StartsWith("Loc_") ? LocalizationManager.Get(reason) : reason;
-                    var hidHideBusy = HidHideBusyMessage.TryLocalize(reason);
-                    if (hidHideBusy != null)
-                    {
+                    readable = SessionErrorMessage.Localize(reason);
+                    if (readable != reason && !reason.StartsWith("Loc_"))
                         details += "\n" + reason;
-                        readable = hidHideBusy;
-                    }
-                    else if (reason.StartsWith("Temporary APEX isolation failed:", StringComparison.Ordinal))
-                    {
-                        details += "\n" + reason;
-                        readable = LocalizationManager.Get("Loc_RefusedIsolation");
-                    }
                 }
                 string waitingText = waitingForController && readable == null ? LocalizationManager.Get("Loc_SessionControllerLostHint") : null;
                 string hintText = readable ?? waitingText;
@@ -1486,6 +1525,7 @@ namespace ApexSenseBridgeTray
                 if (TxtDashboardGameTitle != null) TxtDashboardGameTitle.Text = sessionManager.ActiveGameTitle ?? LocalizationManager.Get("Loc_NotificationGame");
 
                 var activeGame = allGameViewModels.FirstOrDefault(g => string.Equals(g.Title, sessionManager.ActiveGameTitle, StringComparison.OrdinalIgnoreCase));
+                if (activeGame != null) activeGame.EnsureCoverLoaded();
                 if (activeGame != null && activeGame.HasCoverImage && BrushDashboardActiveCover != null)
                 {
                     BrushDashboardActiveCover.ImageSource = activeGame.CoverImage;
@@ -1494,6 +1534,7 @@ namespace ApexSenseBridgeTray
                 }
                 else
                 {
+                    if (BrushDashboardActiveCover != null) BrushDashboardActiveCover.ImageSource = null;
                     if (PnlDashboardActiveCover != null) PnlDashboardActiveCover.Visibility = Visibility.Collapsed;
                     if (PnlDashboardStandbyCover != null) PnlDashboardStandbyCover.Visibility = Visibility.Visible;
                 }
@@ -1505,6 +1546,7 @@ namespace ApexSenseBridgeTray
             else
             {
                 if (TxtDashboardGameTitle != null && external == null && phase != "Starting" && phase != "Failed") TxtDashboardGameTitle.Text = LocalizationManager.Get("Loc_NoActiveGame");
+                if (BrushDashboardActiveCover != null) BrushDashboardActiveCover.ImageSource = null;
                 if (PnlDashboardActiveCover != null) PnlDashboardActiveCover.Visibility = Visibility.Collapsed;
                 if (PnlDashboardStandbyCover != null) PnlDashboardStandbyCover.Visibility = Visibility.Visible;
                 if (BadgeDashAdaptive != null) BadgeDashAdaptive.Visibility = Visibility.Collapsed;
@@ -1549,7 +1591,7 @@ namespace ApexSenseBridgeTray
             string error = null;
             BtnResumeSession.IsEnabled = false;
             bool success = await Task.Run(() => sessionManager.ResumeSession(settings, out error));
-            if (!success) MessageBox.Show(this, error != null && error.StartsWith("Loc_") ? LocalizationManager.Get(error) : error,
+            if (!success) MessageBox.Show(this, SessionErrorMessage.Localize(error),
                 "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdateDashboardStatus();
         }
@@ -1587,7 +1629,6 @@ namespace ApexSenseBridgeTray
             if (BadgeManualBridgeToggle != null)
             {
                 BadgeManualBridgeToggle.Background = isManual ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBackground");
-                BadgeManualBridgeToggle.BorderBrush = isManual ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBorder");
             }
             if (DotManualBridgeToggle != null)
             {
@@ -1660,7 +1701,7 @@ namespace ApexSenseBridgeTray
             if (!started)
             {
                 settings.ForcedProfile = "none";
-                MessageBox.Show(this, error, "ApexSenseBridge",
+                MessageBox.Show(this, SessionErrorMessage.Localize(error), "ApexSenseBridge",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 UpdateManualBridgeTile();
                 return;
@@ -1719,7 +1760,7 @@ namespace ApexSenseBridgeTray
                     {
                         settings.ForcedProfile = "none";
                         settings.Save();
-                        MessageBox.Show(error, "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        MessageBox.Show(this, SessionErrorMessage.Localize(error), "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 }
             }
@@ -1748,10 +1789,10 @@ namespace ApexSenseBridgeTray
         private void OpenGameInCertifiedList(GameItemViewModel target)
         {
             if (target == null) return;
-            SetCurrentTab(1);
             if (TxtSearch != null) TxtSearch.Text = "";
             if (RadAll != null) RadAll.IsChecked = true;
             ApplyFilter();
+            SetCurrentTab(1);
 
             int targetIndex = filteredGames.IndexOf(target);
             if (targetIndex >= 0)
@@ -1789,14 +1830,36 @@ namespace ApexSenseBridgeTray
 
             // Issue #29: the home shelf leads with the latest catalogue additions.
             // The earliest "addedAt" is the initial import, so only later dates are real additions.
-            var dated = allGameViewModels.Where(g => g.AddedAt.HasValue).ToList();
-            DateTime? baseline = dated.Count > 0 ? dated.Min(g => g.AddedAt.Value) : (DateTime?)null;
+            DateTime? baseline = allGameViewModels.Min(g => g.AddedAt);
             DateTime today = DateTime.UtcNow.Date;
             foreach (var g in allGameViewModels)
             {
                 g.IsRecentlyAdded = baseline.HasValue && g.AddedAt.HasValue && g.AddedAt.Value > baseline.Value &&
                     (today - g.AddedAt.Value).TotalDays <= NewGameBadgeDays;
             }
+            RebuildDashboardShelf(baseline);
+
+        }
+
+        private void RebuildDashboardShelf(DateTime? baseline)
+        {
+            bool hidden = settings.HideRecentGames;
+            CompositionTarget.Rendering -= OnShelfScrollFrame;
+            shelfScrollTarget = null;
+            dashboardShelfIndex = 0;
+            dashboardNavRow = 0;
+            dashboardFeaturedGames.Clear();
+            ScrollDashboardShelf.ScrollToHorizontalOffset(0);
+            ShelfHost.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+            HeroRow.Height = hidden ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            ShelfRow.Height = hidden ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            if (hidden)
+            {
+                shelfShowsAdditions = false;
+                UpdateLoadedGameCovers();
+                return;
+            }
+
             var additions = allGameViewModels
                 .Where(g => !g.IsExcluded && baseline.HasValue && g.AddedAt.HasValue && g.AddedAt.Value > baseline.Value)
                 .OrderByDescending(g => g.AddedAt.Value)
@@ -1811,15 +1874,14 @@ namespace ApexSenseBridgeTray
                 .Take(DashboardShelfSize)
                 .ToList();
 
-            dashboardFeaturedGames.Clear();
             foreach (var f in featured)
             {
                 dashboardFeaturedGames.Add(f);
+                f.EnsureCoverLoaded();
             }
-            dashboardShelfIndex = 0;
-            shelfScrollTarget = null;
-            if (ScrollDashboardShelf != null) ScrollDashboardShelf.ScrollToHorizontalOffset(0);
             UpdateShelfTitle();
+            ScheduleCoverRefresh();
+
         }
 
         private const int DashboardShelfSize = 14;
@@ -1899,6 +1961,7 @@ namespace ApexSenseBridgeTray
                 selectedGameIndex = -1;
                 UpdateDetailPane();
             }
+            ScheduleCoverRefresh();
         }
 
         private void SelectGame(int newIndex)
@@ -1922,27 +1985,38 @@ namespace ApexSenseBridgeTray
             selected.IsSelected = true;
 
             UpdateDetailPane();
+            EnsureSelectedGameVisible();
+        }
 
-            if (ScrollCertified != null)
+        private void EnsureSelectedGameVisible()
+        {
+            if (currentTabIndex != 1 || ScrollCertified == null || LstGames == null ||
+                selectedGameIndex < 0 || selectedGameIndex >= filteredGames.Count)
             {
-                double targetOffset = selectedGameIndex * 62.0;
-                double currentOffset = ScrollCertified.VerticalOffset;
-                double viewHeight = ScrollCertified.ActualHeight > 0 ? ScrollCertified.ActualHeight : 400.0;
-
-                if (targetOffset < currentOffset)
-                {
-                    ScrollCertified.ScrollToVerticalOffset(targetOffset);
-                }
-                else if (targetOffset + 62.0 > currentOffset + viewHeight)
-                {
-                    ScrollCertified.ScrollToVerticalOffset(targetOffset - viewHeight + 80.0);
-                }
+                return;
             }
+
+            ScrollCertified.UpdateLayout();
+            if (ScrollCertified.ActualHeight <= 0) return;
+            ScrollElementIntoView(ScrollCertified,
+                LstGames.ItemContainerGenerator.ContainerFromIndex(selectedGameIndex) as FrameworkElement);
         }
 
         private void UpdateDetailPane()
         {
             var game = SelectedGame;
+            if (!ReferenceEquals(detailCoverViewModel, game))
+            {
+                if (detailCoverViewModel != null)
+                {
+                    detailCoverViewModel.PropertyChanged -= OnDetailCoverPropertyChanged;
+                }
+                detailCoverViewModel = game;
+                if (detailCoverViewModel != null)
+                {
+                    detailCoverViewModel.PropertyChanged += OnDetailCoverPropertyChanged;
+                }
+            }
             if (game == null)
             {
                 if (TxtDetailEmpty != null) TxtDetailEmpty.Visibility = Visibility.Visible;
@@ -1957,15 +2031,8 @@ namespace ApexSenseBridgeTray
             if (TxtDetailInitials != null) TxtDetailInitials.Text = game.Initials;
             if (PnlDetailMonogram != null) PnlDetailMonogram.Background = game.MonogramBackground;
 
-            if (ImgDetailCover != null)
-            {
-                ImgDetailCover.Source = game.CoverImage;
-                ImgDetailCover.Visibility = game.HasCoverImage ? Visibility.Visible : Visibility.Collapsed;
-                if (PnlDetailMonogram != null)
-                {
-                    PnlDetailMonogram.Visibility = game.HasCoverImage ? Visibility.Collapsed : Visibility.Visible;
-                }
-            }
+            game.EnsureCoverLoaded();
+            UpdateDetailCover(game);
 
             if (BadgeDetailAdaptive != null) BadgeDetailAdaptive.Visibility = game.AdaptiveVisibility;
             if (BadgeDetailHaptic != null) BadgeDetailHaptic.Visibility = game.HapticVisibility;
@@ -1999,6 +2066,115 @@ namespace ApexSenseBridgeTray
             }
             UpdateManualFixGuide(game);
             UpdateTouchpadGuide(game);
+        }
+
+        private void OnDetailCoverPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == "CoverImage" || e.PropertyName == "HasCoverImage")
+            {
+                UpdateDetailCover(sender as GameItemViewModel);
+            }
+        }
+
+        private void UpdateDetailCover(GameItemViewModel game)
+        {
+            if (ImgDetailCover == null || game == null || !ReferenceEquals(game, SelectedGame)) return;
+            ImgDetailCover.Source = game.CoverImage;
+            bool hasCover = game.HasCoverImage;
+            ImgDetailCover.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
+            if (PnlDetailMonogram != null)
+            {
+                PnlDetailMonogram.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
+            }
+        }
+
+        private void OnCertifiedScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            ScheduleCoverRefresh();
+        }
+
+        private void ScheduleCoverRefresh()
+        {
+            if (coverRefreshPending || windowClosed) return;
+            coverRefreshPending = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                coverRefreshPending = false;
+                if (!windowClosed) UpdateLoadedGameCovers();
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        private void UpdateLoadedGameCovers()
+        {
+            var visibleGames = new HashSet<GameItemViewModel>();
+            if (currentTabIndex == 1 && ScrollCertified != null && LstGames != null && filteredGames.Count > 0)
+            {
+                if (!TryGetVisibleGameRange(out int first, out int last))
+                {
+                    return;
+                }
+                for (int i = first; i <= last; i++)
+                {
+                    visibleGames.Add(filteredGames[i]);
+                }
+            }
+            foreach (var item in allGameViewModels)
+            {
+                if (visibleGames.Contains(item) || ShouldKeepCoverLoaded(item))
+                {
+                    item.EnsureCoverLoaded();
+                }
+                else
+                {
+                    item.ReleaseCover();
+                }
+            }
+        }
+
+        private bool TryGetVisibleGameRange(out int first, out int last)
+        {
+            first = -1;
+            last = -1;
+            if (ScrollCertified == null || LstGames == null) return false;
+            double viewHeight = ScrollCertified.ViewportHeight;
+            if (viewHeight <= 0) return false;
+
+            for (int i = 0; i < filteredGames.Count; i++)
+            {
+                var container = LstGames.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement;
+                if (container == null) continue;
+                Rect bounds;
+                try
+                {
+                    bounds = container.TransformToAncestor(ScrollCertified).TransformBounds(new Rect(container.RenderSize));
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+                if (bounds.Bottom <= 0) continue;
+                if (bounds.Top >= viewHeight) break;
+                if (first < 0) first = i;
+                last = i;
+            }
+            if (first < 0) return false;
+            first = Math.Max(0, first - CoverPrefetchRows);
+            last = Math.Min(filteredGames.Count - 1, last + CoverPrefetchRows);
+            return true;
+        }
+
+        private bool ShouldKeepCoverLoaded(GameItemViewModel item)
+        {
+            if (item == null) return false;
+            if (dashboardFeaturedGames.Contains(item)) return true;
+            if (ReferenceEquals(SelectedGame, item)) return true;
+            if (sessionManager != null && sessionManager.IsSessionActive &&
+                !string.IsNullOrEmpty(sessionManager.ActiveGameTitle) &&
+                string.Equals(item.Title, sessionManager.ActiveGameTitle, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return false;
         }
 
         private void UpdateExecutableChoices()
@@ -2084,6 +2260,90 @@ namespace ApexSenseBridgeTray
             TxtGameTrigger.Text = ((int)SliderGameTrigger.Value) + " %";
             TxtGameVibration.Text = ((int)SliderGameVibration.Value) + " %";
             TxtGameThreshold.Text = ((int)SliderGameThreshold.Value) + " %";
+            UpdateExtendedVibrationLook(SliderGameTrigger, TxtGameTrigger, TxtGameTriggerWarning);
+            UpdateExtendedVibrationLook(SliderGameVibration, TxtGameVibration, TxtGameVibrationWarning);
+        }
+
+        private static readonly Brush ExtendedVibrationBrush = CreateExtendedVibrationBrush();
+        private bool extendedVibrationPromptPending;
+        private bool extendedVibrationConfirmed;
+
+        private static Brush CreateExtendedVibrationBrush()
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static void UpdateExtendedVibrationLook(Slider slider, TextBlock value, TextBlock warning)
+        {
+            bool extended = slider.Value > 100;
+            warning.Visibility = extended ? Visibility.Visible : Visibility.Collapsed;
+            if (extended)
+            {
+                slider.Foreground = ExtendedVibrationBrush;
+                value.Foreground = ExtendedVibrationBrush;
+            }
+            else
+            {
+                slider.ClearValue(Control.ForegroundProperty);
+                value.ClearValue(TextBlock.ForegroundProperty);
+            }
+        }
+
+        private bool TryInterceptExtendedVibration(Slider slider, RoutedPropertyChangedEventArgs<double> e, bool perGame)
+        {
+            if (extendedVibrationConfirmed ||
+                !TraySettings.CrossesExtendedVibration(lastControllerStatus, e.OldValue, e.NewValue)) return false;
+            SetVibrationSliderSilently(slider, e.OldValue, perGame);
+            if (extendedVibrationPromptPending) return true;
+            extendedVibrationPromptPending = true;
+            double requested = e.NewValue;
+            Mouse.Capture(null);
+            Dispatcher.BeginInvoke(new Action(() => ConfirmExtendedVibration(slider, requested)),
+                System.Windows.Threading.DispatcherPriority.Input);
+            return true;
+        }
+
+        private void SetVibrationSliderSilently(Slider slider, double value, bool perGame)
+        {
+            if (perGame)
+            {
+                bool previous = updatingGameTuning;
+                updatingGameTuning = true;
+                try { slider.Value = value; }
+                finally { updatingGameTuning = previous; }
+                UpdateGameTuningLabels();
+            }
+            else
+            {
+                bool previous = updatingEffectSettings;
+                updatingEffectSettings = true;
+                try { slider.Value = value; }
+                finally { updatingEffectSettings = previous; }
+                UpdateEffectLabels();
+            }
+        }
+
+        private void ConfirmExtendedVibration(Slider slider, double requested)
+        {
+            bool accepted = false;
+            gamepadNav?.Stop();
+            try
+            {
+                var dialog = new ExtendedVibrationWindow { Owner = this };
+                accepted = dialog.ShowDialog() == true;
+            }
+            finally
+            {
+                gamepadNav?.Start();
+                extendedVibrationPromptPending = false;
+            }
+            if (!accepted || settings == null) return;
+            settings.ExtendedVibrationAcknowledged = true;
+            extendedVibrationConfirmed = true;
+            try { slider.Value = requested; }
+            finally { extendedVibrationConfirmed = false; }
         }
 
         private void UpdateGameTuningPanel()
@@ -2094,13 +2354,15 @@ namespace ApexSenseBridgeTray
             updatingGameTuning = true;
             try
             {
-                SliderGameVibration.Maximum = lastControllerStatus == "apex6" ? 100 : 200;
                 PnlGameThresholdRow.Visibility = lastControllerStatus == "apex6" ? Visibility.Collapsed : Visibility.Visible;
                 PnlGameTuningSliders.Visibility = tuning != null ? Visibility.Visible : Visibility.Collapsed;
+                SliderGameTrigger.Maximum = lastControllerStatus == "apex6" ? 200 : 100;
                 if (tuning != null)
                 {
-                    SliderGameTrigger.Value = tuning.TriggerStrengthPercent;
-                    SliderGameVibration.Value = tuning.VibrationStrengthPercent;
+                    SliderGameTrigger.Value = Math.Min(tuning.TriggerStrengthPercent,
+                        settings.MaxTriggerPercent(lastControllerStatus));
+                    SliderGameVibration.Value = Math.Min(tuning.VibrationStrengthPercent,
+                        settings.MaxVibrationPercent(lastControllerStatus));
                     SliderGameThreshold.Value = tuning.HapticThresholdPercent;
                 }
                 UpdateGameTuningLabels();
@@ -2117,20 +2379,30 @@ namespace ApexSenseBridgeTray
             bool hasCustom = settings.GetGameTuning(game.Normalized) != null;
             settings.SetGameTuning(game.Normalized, game.Title, hasCustom ? null : GlobalGameTuning());
             settings.Save();
+            ApplyLiveTuningToSession();
             UpdateGameTuningPanel();
+        }
+
+        private void ApplyLiveTuningToSession()
+        {
+            if (sessionManager == null || settings == null) return;
+            sessionManager.ApplyLiveTuning(settings);
         }
 
         private void OnGameTuningChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (updatingGameTuning || settings == null || !IsLoaded) return;
+            if ((sender == SliderGameTrigger || sender == SliderGameVibration) &&
+                TryInterceptExtendedVibration((Slider)sender, e, true)) return;
             var game = SelectedGame;
             if (game == null) return;
             var tuning = settings.GetGameTuning(game.Normalized) ?? GlobalGameTuning();
-            tuning.TriggerStrengthPercent = (int)SliderGameTrigger.Value;
+            if (sender == SliderGameTrigger) tuning.TriggerStrengthPercent = (int)SliderGameTrigger.Value;
             tuning.VibrationStrengthPercent = (int)SliderGameVibration.Value;
             if (lastControllerStatus != "apex6") tuning.HapticThresholdPercent = (int)SliderGameThreshold.Value;
             settings.SetGameTuning(game.Normalized, game.Title, tuning);
             settings.Save();
+            ApplyLiveTuningToSession();
             UpdateGameTuningLabels();
         }
 
@@ -2309,9 +2581,7 @@ namespace ApexSenseBridgeTray
                 Width = 26,
                 Height = 26,
                 CornerRadius = new CornerRadius(13),
-                BorderThickness = new Thickness(1.6),
-                Background = new SolidColorBrush(Color.FromArgb(0x1F, color.R, color.G, color.B)),
-                BorderBrush = new SolidColorBrush(color),
+                Background = new SolidColorBrush(Color.FromArgb(0x33, color.R, color.G, color.B)),
                 Margin = new Thickness(2, 0, 2, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
@@ -2895,8 +3165,8 @@ namespace ApexSenseBridgeTray
             bool canEdit = calibration != null;
             var displayed = calibration ?? new ControllerCalibration();
             updatingEffectSettings = true;
+            SliderTriggerStrength.Maximum = lastControllerStatus == "apex6" ? 200 : 100;
             SliderTriggerStrength.Value = displayed.TriggerStrengthPercent;
-            SliderVibrationStrength.Maximum = lastControllerStatus == "apex4" || lastControllerStatus == "apex5" ? 200 : 100;
             SliderVibrationStrength.Value = displayed.VibrationStrengthPercent;
             SliderApex4GyroStrength.Value = displayed.GyroStrengthPercent;
             SliderApex4GyroYawStrength.Value = displayed.GyroYawStrengthPercent;
@@ -2939,12 +3209,14 @@ namespace ApexSenseBridgeTray
             UpdateSettingToggle(BadgeSettingHaptic, DotSettingHaptic, settings.TriggerOnHapticFeedback);
             UpdateSettingToggle(BadgeSettingAudioAssist, DotSettingAudioAssist, settings.AudioAssist);
             UpdateSettingToggle(BadgeSettingPulseRouting, DotSettingPulseRouting, settings.PulseAutoRouting);
+            UpdateSettingToggle(BadgeSettingPulseTelemetry, DotSettingPulseTelemetry, settings.PulseTelemetryRouting);
             UpdateSettingToggle(BadgeSettingNotifications, DotSettingNotifications, settings.EnableNotifications);
-            UpdateSettingToggle(BadgeSettingVersionStats, DotSettingVersionStats, settings.SendVersionStats);
+            UpdateSettingToggle(BadgeSettingRecentGames, DotSettingRecentGames, !settings.HideRecentGames);
             UpdateSettingToggle(BadgeSettingSyncLightbar, DotSettingSyncLightbar, displayed.SyncLightbar);
             UpdateSettingToggle(BadgeSettingZoneEmulation, DotSettingZoneEmulation, settings.ZoneEmulation);
             UpdateSettingToggle(BadgeSettingApex6Rate2kHz, DotSettingApex6Rate2kHz, settings.Apex6Rate2kHz);
             UpdatePulseRouteStatus();
+            UpdateStickTouchpadView();
 
             if (PnlSettingCriteria != null)
             {
@@ -2953,6 +3225,7 @@ namespace ApexSenseBridgeTray
             }
 
             UpdateLanguageDisplay();
+            UpdateAudioSettingsView();
 
             if (updateChecker != null && TxtVersionInfo != null)
             {
@@ -2965,18 +3238,23 @@ namespace ApexSenseBridgeTray
             if (TxtTriggerStrength == null || SliderTriggerStrength == null ||
                 SliderVibrationStrength == null || SliderApex4GyroStrength == null ||
                 SliderApex4GyroYawStrength == null || SliderVibrationThreshold == null ||
-                SliderLightbarBrightness == null) return;
+                SliderLightbarBrightness == null || TxtVibrationExtendedWarning == null ||
+                TxtTriggerExtendedWarning == null) return;
             TxtTriggerStrength.Text = ((int)SliderTriggerStrength.Value) + " %";
             TxtLightbarBrightness.Text = ((int)SliderLightbarBrightness.Value) + " %";
             TxtVibrationStrength.Text = ((int)SliderVibrationStrength.Value) + " %";
             TxtApex4GyroStrength.Text = ((int)SliderApex4GyroStrength.Value) + " %";
             TxtApex4GyroYawStrength.Text = ((int)SliderApex4GyroYawStrength.Value) + " %";
             TxtVibrationThreshold.Text = ((int)SliderVibrationThreshold.Value) + " %";
+            UpdateExtendedVibrationLook(SliderTriggerStrength, TxtTriggerStrength, TxtTriggerExtendedWarning);
+            UpdateExtendedVibrationLook(SliderVibrationStrength, TxtVibrationStrength, TxtVibrationExtendedWarning);
         }
 
         private void OnEffectSettingChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (updatingEffectSettings || settings == null || !IsLoaded) return;
+            if ((sender == SliderTriggerStrength || sender == SliderVibrationStrength) &&
+                TryInterceptExtendedVibration((Slider)sender, e, false)) return;
             lock (settings)
             {
                 var calibration = settings.GetControllerCalibration(lastControllerStatus);
@@ -2992,6 +3270,7 @@ namespace ApexSenseBridgeTray
                 else return;
             }
             settings.Save();
+            if (sender == SliderTriggerStrength || sender == SliderVibrationStrength) ApplyLiveTuningToSession();
             UpdateEffectLabels();
         }
 
@@ -3039,6 +3318,274 @@ namespace ApexSenseBridgeTray
             OnGripVibrationsChanged(ChkGripVibrations, null);
         }
 
+        private void UpdateStickTouchpadView()
+        {
+            bool available = lastControllerStatus == "apex6";
+            string mode = TraySettings.NormalizeChoice(settings.StickTouchpadMode, TraySettings.StickTouchpadModes);
+            TileStickTouchpadMode.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            TileStickTouchpadButton.Visibility = available && mode != "off" ? Visibility.Visible : Visibility.Collapsed;
+            TxtStickTouchpadMode.Text = LocalizationManager.Get("Loc_StickTouchpadMode_" + mode);
+            TxtStickTouchpadButton.Text = TraySettings.NormalizeChoice(settings.StickTouchpadButton, TraySettings.StickTouchpadButtons);
+        }
+
+        private void OnStickTouchpadModeClick(object sender, MouseButtonEventArgs e)
+        {
+            settings.StickTouchpadMode = TraySettings.NextChoice(settings.StickTouchpadMode, TraySettings.StickTouchpadModes);
+            settings.Save();
+            UpdateStickTouchpadView();
+        }
+
+        private void OnStickTouchpadButtonClick(object sender, MouseButtonEventArgs e)
+        {
+            settings.StickTouchpadButton = TraySettings.NextChoice(settings.StickTouchpadButton, TraySettings.StickTouchpadButtons);
+            settings.Save();
+            UpdateStickTouchpadView();
+        }
+
+        private void UpdateAudioSettingsView()
+        {
+            if (settings == null) return;
+            updatingAudioSettings = true;
+            try
+            {
+                if (ChkSpeakerAudioRouting != null)
+                    ChkSpeakerAudioRouting.IsChecked = settings.SpeakerAudioRoutingEnabled;
+                if (ChkMicrophoneAudioRouting != null)
+                    ChkMicrophoneAudioRouting.IsChecked = settings.MicrophoneAudioRoutingEnabled;
+                if (SliderAudioGain != null)
+                    SliderAudioGain.Value = Math.Max(0, Math.Min(200, settings.SpeakerAudioGainPercent));
+                SelectAudioDeviceOption(CmbAudioOutputDevice, settings.SpeakerAudioOutputDeviceId);
+                SelectAudioDeviceOption(CmbMicrophoneDevice, settings.MicrophoneAudioDeviceId);
+            }
+            finally
+            {
+                updatingAudioSettings = false;
+            }
+            UpdateAudioGainLabel();
+            UpdateAudioRoutingStatus();
+        }
+
+        private void PopulateAudioDeviceCombos()
+        {
+            if (CmbAudioOutputDevice == null || CmbMicrophoneDevice == null) return;
+            updatingAudioSettings = true;
+            try
+            {
+                var outputDeviceId = settings != null ? settings.SpeakerAudioOutputDeviceId : null;
+                CmbAudioOutputDevice.ItemsSource = BuildAudioDeviceOptions(audioPlaybackDevices, outputDeviceId);
+                SelectAudioDeviceOption(CmbAudioOutputDevice, outputDeviceId);
+                var microphoneDeviceId = settings != null ? settings.MicrophoneAudioDeviceId : null;
+                CmbMicrophoneDevice.ItemsSource = BuildAudioDeviceOptions(audioRecordingDevices, microphoneDeviceId);
+                SelectAudioDeviceOption(CmbMicrophoneDevice, microphoneDeviceId);
+            }
+            finally
+            {
+                updatingAudioSettings = false;
+            }
+            UpdateAudioRoutingStatus();
+        }
+
+        private static List<AudioDeviceOption> BuildAudioDeviceOptions(
+            List<AudioDeviceEntry> devices, string savedDeviceId)
+        {
+            var options = new List<AudioDeviceOption>
+            {
+                new AudioDeviceOption
+                {
+                    Id = string.Empty,
+                    Label = LocalizationManager.Get("Loc_AudioFollowDefault")
+                }
+            };
+            var saved = (savedDeviceId ?? string.Empty).Trim();
+            bool savedFound = saved.Length == 0;
+            foreach (var device in devices ?? new List<AudioDeviceEntry>())
+            {
+                options.Add(new AudioDeviceOption { Id = device.Id, Label = device.Name });
+                if (string.Equals(device.Id, saved, StringComparison.OrdinalIgnoreCase))
+                    savedFound = true;
+            }
+            if (!savedFound)
+            {
+                options.Add(new AudioDeviceOption
+                {
+                    Id = saved,
+                    Label = LocalizationManager.Get("Loc_AudioDeviceUnavailable")
+                });
+            }
+            return options;
+        }
+
+        private static void SelectAudioDeviceOption(ComboBox combo, string deviceId)
+        {
+            if (combo == null || combo.Items.Count == 0) return;
+            var wanted = (deviceId ?? string.Empty).Trim();
+            foreach (var item in combo.Items)
+            {
+                var option = item as AudioDeviceOption;
+                if (option != null &&
+                    string.Equals((option.Id ?? string.Empty).Trim(), wanted,
+                                  StringComparison.OrdinalIgnoreCase))
+                {
+                    combo.SelectedItem = item;
+                    return;
+                }
+            }
+            combo.SelectedIndex = 0;
+        }
+
+        private async Task RefreshAudioDevicesAsync()
+        {
+            if (audioDevicesLoading) return;
+            audioDevicesLoading = true;
+            UpdateAudioDeviceRefreshButtons();
+            try
+            {
+                var snapshot = await AudioDeviceService.LoadAsync();
+                if (snapshot == null) return;
+                if (string.IsNullOrEmpty(snapshot.Error))
+                {
+                    audioPlaybackDevices.Clear();
+                    audioPlaybackDevices.AddRange(snapshot.Playback);
+                    audioRecordingDevices.Clear();
+                    audioRecordingDevices.AddRange(snapshot.Recording);
+                    audioDevicesError = null;
+                }
+                else
+                {
+                    audioDevicesError = snapshot.Error;
+                }
+                if (!IsLoaded) return;
+                PopulateAudioDeviceCombos();
+                UpdateAudioSettingsView();
+            }
+            catch (Exception exception)
+            {
+                audioDevicesError = exception.Message;
+                if (IsLoaded) UpdateAudioRoutingStatus();
+            }
+            finally
+            {
+                audioDevicesLoading = false;
+                UpdateAudioDeviceRefreshButtons();
+            }
+        }
+
+        private void UpdateAudioDeviceRefreshButtons()
+        {
+            if (BtnRefreshAudioDevices != null) BtnRefreshAudioDevices.IsEnabled = !audioDevicesLoading;
+            if (BtnRefreshMicrophoneDevices != null) BtnRefreshMicrophoneDevices.IsEnabled = !audioDevicesLoading;
+        }
+
+        private void UpdateAudioGainLabel()
+        {
+            if (TxtAudioGain == null || SliderAudioGain == null) return;
+            TxtAudioGain.Text = string.Format(CultureInfo.InvariantCulture, "x{0:0.00}",
+                                              SliderAudioGain.Value / 100.0);
+        }
+
+        private void UpdateAudioRoutingStatus()
+        {
+            if (TxtAudioRoutingStatus == null || settings == null) return;
+            string key;
+            if (!settings.SpeakerAudioRoutingEnabled && !settings.MicrophoneAudioRoutingEnabled)
+                key = "Loc_AudioRoutingStopped";
+            else if (!string.IsNullOrEmpty(audioDevicesError))
+                key = "Loc_AudioDevicesFailed";
+            else
+                key = "Loc_AudioRoutingNextSession";
+            TxtAudioRoutingStatus.Text = LocalizationManager.Get(key);
+            TxtAudioRoutingStatus.ToolTip = string.IsNullOrEmpty(audioDevicesError)
+                ? null : audioDevicesError;
+        }
+
+        private void OnSpeakerAudioRoutingRowClick(object sender, MouseButtonEventArgs e)
+        {
+            ToggleSpeakerAudioRouting();
+        }
+
+        private void ToggleSpeakerAudioRouting()
+        {
+            if (ChkSpeakerAudioRouting == null || !ChkSpeakerAudioRouting.IsEnabled) return;
+            ChkSpeakerAudioRouting.IsChecked = ChkSpeakerAudioRouting.IsChecked != true;
+            OnSpeakerAudioRoutingChanged(ChkSpeakerAudioRouting, null);
+        }
+
+        private void OnSpeakerAudioRoutingChanged(object sender, RoutedEventArgs e)
+        {
+            if (settings == null || updatingAudioSettings) return;
+            settings.SpeakerAudioRoutingEnabled = ChkSpeakerAudioRouting != null &&
+                                                  ChkSpeakerAudioRouting.IsChecked == true;
+            settings.Save();
+            UpdateAudioRoutingStatus();
+        }
+
+        private void OnMicrophoneAudioRoutingRowClick(object sender, MouseButtonEventArgs e)
+        {
+            ToggleMicrophoneAudioRouting();
+        }
+
+        private void ToggleMicrophoneAudioRouting()
+        {
+            if (ChkMicrophoneAudioRouting == null || !ChkMicrophoneAudioRouting.IsEnabled) return;
+            ChkMicrophoneAudioRouting.IsChecked = ChkMicrophoneAudioRouting.IsChecked != true;
+            OnMicrophoneAudioRoutingChanged(ChkMicrophoneAudioRouting, null);
+        }
+
+        private void OnMicrophoneAudioRoutingChanged(object sender, RoutedEventArgs e)
+        {
+            if (settings == null || updatingAudioSettings) return;
+            settings.MicrophoneAudioRoutingEnabled = ChkMicrophoneAudioRouting != null &&
+                                                     ChkMicrophoneAudioRouting.IsChecked == true;
+            settings.Save();
+            UpdateAudioRoutingStatus();
+        }
+
+        private void OnAudioOutputDeviceChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (settings == null || updatingAudioSettings) return;
+            var selected = CmbAudioOutputDevice != null
+                ? CmbAudioOutputDevice.SelectedItem as AudioDeviceOption : null;
+            if (selected == null) return;
+            var id = selected.Id ?? string.Empty;
+            if (!string.Equals(settings.SpeakerAudioOutputDeviceId ?? string.Empty, id,
+                               StringComparison.OrdinalIgnoreCase))
+            {
+                settings.SpeakerAudioOutputDeviceId = id;
+                settings.Save();
+            }
+            UpdateAudioRoutingStatus();
+        }
+
+        private void OnMicrophoneDeviceChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (settings == null || updatingAudioSettings) return;
+            var selected = CmbMicrophoneDevice != null
+                ? CmbMicrophoneDevice.SelectedItem as AudioDeviceOption : null;
+            if (selected == null) return;
+            var id = selected.Id ?? string.Empty;
+            if (!string.Equals(settings.MicrophoneAudioDeviceId ?? string.Empty, id,
+                               StringComparison.OrdinalIgnoreCase))
+            {
+                settings.MicrophoneAudioDeviceId = id;
+                settings.Save();
+            }
+            UpdateAudioRoutingStatus();
+        }
+
+        private void OnAudioGainChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (updatingAudioSettings || settings == null || SliderAudioGain == null) return;
+            settings.SpeakerAudioGainPercent =
+                Math.Max(0, Math.Min(200, (int)Math.Round(SliderAudioGain.Value)));
+            settings.Save();
+            UpdateAudioGainLabel();
+        }
+
+        private async void OnRefreshAudioDevicesClick(object sender, RoutedEventArgs e)
+        {
+            await RefreshAudioDevicesAsync();
+        }
+
         private void UpdateLanguageDisplay()
         {
             if (TxtCurrentLanguage != null)
@@ -3081,14 +3628,14 @@ namespace ApexSenseBridgeTray
         {
             if (badge == null || dot == null) return;
             badge.Background = isChecked ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBackground");
-            badge.BorderBrush = isChecked ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBorder");
             dot.HorizontalAlignment = isChecked ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            dot.Margin = isChecked ? new Thickness(0, 0, 3, 0) : new Thickness(3, 0, 0, 0);
+            dot.Margin = isChecked ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
             dot.Fill = isChecked ? Brushes.White : (Brush)FindResource("TextMuted");
         }
 
         private void UpdatePulseRouteStatus()
         {
+            UpdatePulseTelemetryStatus();
             if (TxtPulseRouteStatus == null || settings == null) return;
             if (!settings.PulseAutoRouting)
             {
@@ -3099,6 +3646,34 @@ namespace ApexSenseBridgeTray
             TxtPulseRouteStatus.Text = count > 0
                 ? LocalizationManager.Format("Loc_PulseRouteStatusOn", count)
                 : LocalizationManager.Get("Loc_PulseRouteStatusOnPending");
+        }
+
+        private void UpdatePulseTelemetryStatus()
+        {
+            if (settings == null) return;
+            var telemetry = TraySettings.LoadPulseTelemetry();
+            int port = telemetry != null && telemetry.UdpPort >= 1 && telemetry.UdpPort <= 65535
+                ? telemetry.UdpPort : PulseTelemetryRoute.DefaultUdpPort;
+            string title = LocalizationManager.Format("Loc_PulseTelemetryRouting", port);
+            string hint = LocalizationManager.Format("Loc_PulseTelemetryRoutingHint", port);
+            string usage = LocalizationManager.Format("Loc_PulseTelemetryUsage", port);
+            if (TxtPulseTelemetryTitle != null) TxtPulseTelemetryTitle.Text = title;
+            if (TxtPulseTelemetryToggleTitle != null) TxtPulseTelemetryToggleTitle.Text = title;
+            if (TxtPulseTelemetryHint != null) TxtPulseTelemetryHint.Text = hint;
+            if (TxtPulseTelemetryUsage != null) TxtPulseTelemetryUsage.Text = usage;
+            if (TileSettingPulseTelemetry != null) TileSettingPulseTelemetry.ToolTip = hint;
+            if (RowPulseTelemetryStatus != null) RowPulseTelemetryStatus.ToolTip = hint;
+            if (TxtPulseTelemetryStatus == null) return;
+
+            string statusKey;
+            bool settingAndRouteEnabled = settings.PulseTelemetryRouting && telemetry != null && telemetry.Enabled;
+            if (GameActivationPolicy.IsTelemetryActive(settings, telemetry))
+                statusKey = "Loc_PulseTelemetryStatusOn";
+            else if (settingAndRouteEnabled && (!settings.AutoDetectGames || !settings.PulseAutoRouting))
+                statusKey = "Loc_PulseTelemetryStatusPaused";
+            else
+                statusKey = "Loc_PulseTelemetryStatusOff";
+            TxtPulseTelemetryStatus.Text = LocalizationManager.Format(statusKey, port);
         }
 
         private void OnSettingAudioAssistToggled(object sender, MouseButtonEventArgs e)
@@ -3113,16 +3688,44 @@ namespace ApexSenseBridgeTray
         {
             if (settings == null) return;
             var autoExcluded = TraySettings.LoadPulseAutoExcluded();
-            settings.SetPulseAutoRouting(!settings.PulseAutoRouting, autoExcluded);
+            var telemetry = TraySettings.LoadPulseTelemetry();
+            settings.SetPulseAutoRouting(!settings.PulseAutoRouting, autoExcluded, telemetry);
+            ReconcilePulseTelemetryExclusions(telemetry);
             settings.Save();
             UpdateSettingsView();
             monitorService?.ForceCheck();
+        }
+
+        private void OnSettingPulseTelemetryToggled(object sender, MouseButtonEventArgs e)
+        {
+            if (settings == null) return;
+            var telemetry = TraySettings.LoadPulseTelemetry();
+            bool enable = !settings.PulseTelemetryRouting;
+            settings.SetPulseTelemetryRouting(enable,
+                telemetry != null ? telemetry.Executables : null,
+                telemetry != null ? telemetry.Exclusions : null,
+                telemetry != null && telemetry.Enabled);
+            ReconcilePulseTelemetryExclusions(telemetry);
+            settings.Save();
+            UpdateSettingsView();
+            monitorService?.ForceCheck();
+        }
+
+        private void ReconcilePulseTelemetryExclusions(PulseTelemetryRoute telemetry)
+        {
+            if (settings == null) return;
+            if (telemetry == null) telemetry = TraySettings.LoadPulseTelemetry();
+            if (GameActivationPolicy.IsTelemetryActive(settings, telemetry))
+            {
+                settings.RemovePulseTelemetryExclusions(telemetry.Executables, telemetry.Exclusions);
+            }
         }
 
         private void OnSettingAutoDetectToggled(object sender, MouseButtonEventArgs e)
         {
             if (settings == null) return;
             settings.AutoDetectGames = !settings.AutoDetectGames;
+            ReconcilePulseTelemetryExclusions(TraySettings.LoadPulseTelemetry());
             settings.Save();
             UpdateSettingsView();
             if (settings.AutoDetectGames)
@@ -3162,11 +3765,13 @@ namespace ApexSenseBridgeTray
             UpdateSettingsView();
         }
 
-        private void OnSettingVersionStatsToggled(object sender, MouseButtonEventArgs e)
+        private void OnSettingRecentGamesToggled(object sender, MouseButtonEventArgs e)
         {
             if (settings == null) return;
-            settings.SetSendVersionStats(!settings.SendVersionStats);
+            settings.HideRecentGames = !settings.HideRecentGames;
             settings.Save();
+            RebuildDashboardShelf(allGameViewModels.Min(game => game.AddedAt));
+            if (settings.HideRecentGames) CoverCacheService.ClearMemoryCache();
             UpdateSettingsView();
         }
 
@@ -3456,12 +4061,9 @@ namespace ApexSenseBridgeTray
             UpdateShelfTitle();
         }
 
-        private void OnWindowDrag(object sender, MouseButtonEventArgs e)
+        private void OnMaximizeClick(object sender, RoutedEventArgs e)
         {
-            if (e.LeftButton == MouseButtonState.Pressed)
-            {
-                DragMove();
-            }
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         }
 
         private void UpdateStatusTimer()
@@ -3491,8 +4093,52 @@ namespace ApexSenseBridgeTray
 
         protected override void OnClosed(EventArgs e)
         {
+            windowClosed = true;
             statusTimer.Stop();
-            controllerDetection?.Dispose();
+            CompositionTarget.Rendering -= OnShelfScrollFrame;
+            shelfScrollTarget = null;
+            ClearAllNavHighlights();
+            if (supportHintTimer != null)
+            {
+                supportHintTimer.Stop();
+                supportHintTimer = null;
+            }
+            if (learningService != null)
+            {
+                learningService.StateChanged -= OnLearningStateChanged;
+            }
+            if (sessionManager != null)
+            {
+                sessionManager.SessionStarted -= OnSessionStarted;
+                sessionManager.SessionStopped -= OnSessionStopped;
+                sessionManager.SessionError -= OnSessionError;
+            }
+            if (gameListService != null)
+            {
+                gameListService.GamesUpdated -= OnGamesUpdated;
+            }
+            if (controllerDetection != null)
+            {
+                controllerDetection.ControllersChanged -= OnDetectionControllersChanged;
+                controllerDetection.StatusChanged -= OnDetectionStatusChanged;
+                controllerDetection.Dispose();
+            }
+            LocalizationManager.LanguageChanged -= OnLanguageChanged;
+            if (detailCoverViewModel != null)
+            {
+                detailCoverViewModel.PropertyChanged -= OnDetailCoverPropertyChanged;
+                detailCoverViewModel = null;
+            }
+            if (ImgDetailCover != null) ImgDetailCover.Source = null;
+            if (BrushDashboardActiveCover != null) BrushDashboardActiveCover.ImageSource = null;
+            foreach (var item in allGameViewModels)
+            {
+                item.ReleaseCover();
+            }
+            allGameViewModels.Clear();
+            filteredGames.Clear();
+            dashboardFeaturedGames.Clear();
+            CoverCacheService.ClearMemoryCache();
             gamepadNav?.Dispose();
             base.OnClosed(e);
         }
@@ -3559,13 +4205,16 @@ namespace ApexSenseBridgeTray
     public class GameItemViewModel : INotifyPropertyChanged
     {
         private SupportedGame game;
+        private bool coverRequested;
+
         public SupportedGame Game
         {
             get => game;
             set
             {
                 game = value;
-                InitCover();
+                coverRequested = false;
+                CoverImage = null;
             }
         }
 
@@ -3652,13 +4301,20 @@ namespace ApexSenseBridgeTray
             }
         }
 
-        private void InitCover()
+        public void EnsureCoverLoaded()
         {
+            if (coverRequested || CoverImage != null) return;
             if (string.IsNullOrWhiteSpace(IconUrl)) return;
-            CoverImage = CoverCacheService.GetImage(IconUrl, loadedImage =>
-            {
-                CoverImage = loadedImage;
-            });
+            coverRequested = true;
+            string requestedUrl = IconUrl;
+            CoverImage = CoverCacheService.GetImage(requestedUrl, image => CoverImage = image,
+                () => coverRequested && string.Equals(IconUrl, requestedUrl, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public void ReleaseCover()
+        {
+            coverRequested = false;
+            CoverImage = null;
         }
 
         public bool HasCustomRemapping

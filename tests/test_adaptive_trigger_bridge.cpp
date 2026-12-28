@@ -353,6 +353,36 @@ void testStrength(bool apex4) {
     expectReport(*transport, apex4, TriggerSide::Left, TriggerMode::Normal, {});
 }
 
+void testLiveStrengthReappliesArmedEffect(bool apex4) {
+    using namespace asb;
+    auto* transport = new FakeTransport(apex4);
+    flydigi::Apex5Device device{flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    dualsense::AdaptiveTriggerBridge bridge(device, 100);
+    bridge.setStrengthPercent(100);
+    const auto writesBefore = transport->writes.size();
+    bridge.setStrengthPercent(50);
+    assert(transport->writes.size() == writesBefore);
+    dualsense::DualSenseFeedback feedback{};
+    feedback.enableBits1 = 0x08;
+    feedback.leftTriggerEffect = {1, 25, 40};
+    bridge.handle(feedback);
+    expectReport(*transport, apex4, TriggerSide::Left, TriggerMode::Race, {25, 20, 0, 0, 0});
+    bridge.setStrengthPercent(100);
+    expectReport(*transport, apex4, TriggerSide::Left, TriggerMode::Race, {25, 40, 0, 0, 0});
+    const auto writesAfterRaise = transport->writes.size();
+    bridge.setStrengthPercent(100);
+    assert(transport->writes.size() == writesAfterRaise);
+    bridge.setStrengthPercent(0);
+    expectReport(*transport, apex4, TriggerSide::Left, TriggerMode::Normal, {});
+    bridge.setStrengthPercent(100);
+    expectReport(*transport, apex4, TriggerSide::Left, TriggerMode::Race, {25, 40, 0, 0, 0});
+    const auto writesAtFull = transport->writes.size();
+    bridge.setStrengthPercent(500);
+    assert(transport->writes.size() == writesAtFull);
+}
+
 void testAsyncCoalescing() {
     using namespace asb;
     auto* transport = new FakeTransport(true);
@@ -1176,6 +1206,38 @@ void testZoneEmulationUnits() {
     assert(transport->writes.size() == 3);
 }
 
+void testSyntheticDoesNotSuppressSameNativeAfterArmed() {
+    using namespace asb;
+    auto* transport = new FakeTransport(false);
+    flydigi::Apex5Device device{flydigi::TransportPtr(transport)};
+    std::string error;
+    assert(device.verifyIdentity(error));
+    dualsense::AdaptiveTriggerBridge bridge(device, 100, true);
+    bridge.setZoneUnits({16, 20});
+    bridge.updateTriggerPositions(0, 255);
+    dualsense::DualSenseFeedback nativeFrame{};
+    nativeFrame.kind = dualsense::FeedbackKind::HidOutput;
+    nativeFrame.enableBits1 = 0x04;
+    nativeFrame.rightTriggerEffect = {0x26, 0xFE, 0x03, 0x40, 0xB4, 0xB1, 0x3E, 0, 0, 30};
+    bridge.handle(nativeFrame);
+    assert(transport->writes.size() == 1);
+    expectReport(*transport, false, TriggerSide::Right, TriggerMode::RecoilRattle, {14, 1, 160, 30, 0});
+
+    dualsense::DualSenseFeedback syntheticFrame{};
+    syntheticFrame.kind = dualsense::FeedbackKind::HidOutput;
+    syntheticFrame.synthetic = true;
+    syntheticFrame.enableBits1 = 0x04;
+    syntheticFrame.rightTriggerEffect = {0x26, 0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 35};
+    bridge.handle(syntheticFrame);
+    assert(transport->writes.size() == 2);
+
+    // Re-emitting the identical native effect must restore native output even
+    // though the armed profile still matches.
+    bridge.handle(nativeFrame);
+    assert(transport->writes.size() == 3);
+    expectReport(*transport, false, TriggerSide::Right, TriggerMode::RecoilRattle, {14, 1, 160, 30, 0});
+}
+
 void testZoneEmulationOptInAndApex4() {
     using namespace asb;
     for (const bool apex4 : {false, true}) {
@@ -1336,6 +1398,7 @@ int main() {
     testZoneEmulationSendOrdering();
     testZoneEmulationVibrationRamp();
     testZoneEmulationUnits();
+    testSyntheticDoesNotSuppressSameNativeAfterArmed();
     testPeriodicGalloping();
     testPeriodicOutOfRangeAndSwitchOff();
     testPeriodicSwitchOffAndMachine();
@@ -1352,6 +1415,8 @@ int main() {
     testEmptyBlocksKeepActiveEffect(true);
     testStrength(false);
     testStrength(true);
+    testLiveStrengthReappliesArmedEffect(false);
+    testLiveStrengthReappliesArmedEffect(true);
     testAsyncCoalescing();
     testWriterSelection();
     testApex5WiredStaysSynchronous();

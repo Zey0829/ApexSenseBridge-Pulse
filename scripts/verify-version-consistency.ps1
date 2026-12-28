@@ -2,6 +2,7 @@
 param(
     [string]$ExpectedVersion = "",
     [switch]$CheckArtifacts,
+    [switch]$CheckPulseArtifacts,
     [switch]$RequireSignatures,
     [switch]$RequireSignedUninstaller,
     [switch]$AllowUntrustedSignatures,
@@ -289,6 +290,73 @@ Assert-Version "playnite\ApexSenseBridge\Properties\AssemblyInfo.cs" `
     'AssemblyFileVersion\("([0-9]+\.[0-9]+\.[0-9]+)\.0"\)' "Playnite assembly version"
 Assert-Version "scripts\update-app.ps1" `
     'if \(\$installedVersion -eq "0\.0\.0"\) \{\r?\n\s*\$installedVersion = "([0-9]+\.[0-9]+\.[0-9]+)"' "script updater fallback version"
+Assert-Version "tools\pulse-launcher\ApexSenseBridgePulse.cs" `
+    'AssemblyVersion\("([0-9]+\.[0-9]+\.[0-9]+)\.0"\)' "launcher assembly version"
+Assert-Version "tools\pulse-launcher\ApexSenseBridgePulse.cs" `
+    'AssemblyFileVersion\("([0-9]+\.[0-9]+\.[0-9]+)\.0"\)' "launcher file version"
+foreach ($labelManifest in @(
+    @{ Path = "tools\pulse-launcher\ApexSenseBridgePulse.cs"; Pattern = 'AssemblyInformationalVersion\("([^"\r\n]+)"\)' },
+    @{ Path = "tools\pulse-launcher\ApexSenseBridgePulse.cs"; Pattern = 'ReleaseLabel = "([^"\r\n]+)"' }
+)) {
+    $actualLabel = Get-RequiredMatch $labelManifest.Path $labelManifest.Pattern "launcher release label"
+    if ($actualLabel -ne $releaseLabel) {
+        Fail "release label in $($labelManifest.Path) is '$actualLabel', expected '$releaseLabel'"
+    }
+}
+foreach ($releaseDocument in @(
+    "portable\README-PORTABLE.txt",
+    "portable\README-PULSE.txt",
+    "RELEASE_NOTES_$($script:Version).md",
+    "docs\audio-assist.md"
+)) {
+    if ((Read-Text $releaseDocument) -notmatch [regex]::Escape($releaseLabel)) {
+        Fail "$releaseDocument does not mention release '$releaseLabel'"
+    }
+}
+
+if ($CheckPulseArtifacts) {
+    $pulseSetup = "ApexSenseBridge-Pulse-Setup-$releaseLabel.exe"
+    $pulsePortable = "ApexSenseBridge-Pulse-$releaseLabel-Portable.zip"
+    $pulseRouter = "Apex5-Router.zip"
+    Assert-ArtifactVersion (Join-Path "dist" $pulseSetup)
+    foreach ($requiredAsset in @($pulsePortable, $pulseRouter)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $projectRoot (Join-Path "dist" $requiredAsset)) -PathType Leaf)) {
+            Fail "Pulse release asset is missing: $requiredAsset"
+        }
+    }
+    $pulseChecksumPath = Join-Path $projectRoot "dist\SHA256SUMS.txt"
+    if (-not (Test-Path -LiteralPath $pulseChecksumPath -PathType Leaf)) {
+        Fail "dist\SHA256SUMS.txt is missing"
+    }
+    $expectedAssets = @($pulseSetup, $pulsePortable, $pulseRouter)
+    $pulseChecksumLines = @(Get-Content -LiteralPath $pulseChecksumPath |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($pulseChecksumLines.Count -ne $expectedAssets.Count) {
+        Fail "dist\SHA256SUMS.txt must contain exactly $($expectedAssets.Count) Pulse asset entries"
+    }
+    foreach ($line in $pulseChecksumLines) {
+        if ($line -notmatch '^([0-9A-Fa-f]{64})  ([^\\/]+)$') {
+            Fail "invalid checksum line: $line"
+        }
+        $expectedHash = $Matches[1].ToUpperInvariant()
+        $artifactName = $Matches[2]
+        if ($expectedAssets -notcontains $artifactName) {
+            Fail "unexpected artifact in SHA256SUMS.txt: $artifactName"
+        }
+        $artifactPath = Join-Path (Join-Path $projectRoot "dist") $artifactName
+        if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+            Fail "checksum references missing artifact: $artifactName"
+        }
+        if ((Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash -ne $expectedHash) {
+            Fail "SHA-256 mismatch for $artifactName"
+        }
+    }
+    foreach ($expectedAsset in $expectedAssets) {
+        if (-not ($pulseChecksumLines | Where-Object { $_ -match ('  ' + [regex]::Escape($expectedAsset) + '$') })) {
+            Fail "SHA256SUMS.txt is missing an entry for $expectedAsset"
+        }
+    }
+}
 
 if ($CheckArtifacts) {
     foreach ($artifact in @(
@@ -390,6 +458,21 @@ if ($RequireSignatures) {
         } elseif ($signature.SignerCertificate.Subject -ne $publisher) {
             Fail "$relativePath is signed by a different publisher"
         }
+    }
+
+    $trayAssembly = [Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes(
+        (Join-Path $projectRoot "build-win\Release\ApexSenseBridgeTray.exe")))
+    $installedEngine = [string](Join-Path $projectRoot "build-win\Release\ApexSenseBridge.exe")
+    $setupArguments = [object[]]@(
+        [string](Join-Path $projectRoot "dist\ApexSenseBridge-Setup.exe"), [string]$script:Version, $installedEngine, $null)
+    if (-not $trayAssembly.GetType("ApexSenseBridge.Security.ReleaseSecurity", $true).GetMethod(
+            "VerifyInstaller").Invoke($null, $setupArguments)) {
+        Fail "the built Tray would refuse this setup as an update: $($setupArguments[3])"
+    }
+    $packageArguments = [object[]]@([string]$UpdatePackagePath, [string]$script:Version, $installedEngine, $null, $null)
+    if (-not $trayAssembly.GetType("ApexSenseBridge.Security.UpdatePackage", $true).GetMethod(
+            "Verify").Invoke($null, $packageArguments)) {
+        Fail "the built Tray would refuse this update package: $($packageArguments[4])"
     }
 
     $updateBinaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("asb-update-verify-" + [Guid]::NewGuid().ToString("N"))

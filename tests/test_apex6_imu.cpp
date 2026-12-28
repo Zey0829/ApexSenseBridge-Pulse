@@ -35,11 +35,18 @@ void putWord(std::vector<std::uint8_t>& report, std::size_t frameOffset,
     report[2 + frameOffset] = static_cast<std::uint8_t>(raw >> 8U);
 }
 
-std::vector<std::uint8_t> operatorReport(const RawMotion& motion) {
+std::vector<std::uint8_t> operatorReport(const RawMotion& motion,
+                                         const OperatorTriggers& triggers = {}) {
     std::vector<std::uint8_t> report(kReportSize, 0);
     report[1] = kMagic0;
     report[2] = kMagic1;
     report[3] = kCmdOperatorData;
+    report[1 + kOperatorPrimaryButtonsOffset] = triggers.primaryButtons;
+    report[1 + kOperatorSecondaryButtonsOffset] = triggers.secondaryButtons;
+    report[1 + kOperatorExtraButtonsOffset] = triggers.extraButtons;
+    report[1 + kOperatorSystemButtonsOffset] = triggers.systemButtons;
+    report[1 + kOperatorLeftTriggerOffset] = triggers.left;
+    report[1 + kOperatorRightTriggerOffset] = triggers.right;
     for (std::size_t axis = 0; axis < 3; ++axis) {
         putWord(report, kOperatorGyroOffset + axis * 2, motion.gyro[axis]);
         putWord(report, kOperatorAccelOffset + axis * 2, motion.accel[axis]);
@@ -109,6 +116,57 @@ int main() {
     assert(parseOperatorReport(bareFrame, fromFrame) == OperatorParse::Motion);
     assert(fromFrame == expected);
 
+    OperatorTriggers expectedTriggers{};
+    expectedTriggers.left = 201;
+    expectedTriggers.right = 37;
+    RawMotion triggerMotion{};
+    OperatorTriggers decodedTriggers{};
+    assert(parseOperatorReport(operatorReport(expected, expectedTriggers), triggerMotion,
+                               decodedTriggers) == OperatorParse::Motion);
+    assert(decodedTriggers == expectedTriggers);
+    assert(triggerMotion == expected);
+
+    OperatorTriggers bothPressed{};
+    bothPressed.left = 255;
+    bothPressed.right = 255;
+    OperatorTriggers decodedBoth{};
+    assert(parseOperatorReport(operatorReport(expected, bothPressed), triggerMotion,
+                               decodedBoth) == OperatorParse::Motion);
+    assert(decodedBoth == bothPressed);
+
+    OperatorTriggers allButtons{};
+    allButtons.left = 7;
+    allButtons.right = 233;
+    allButtons.primaryButtons = 0x4C;
+    allButtons.secondaryButtons = 0xCA;
+    allButtons.extraButtons =
+        static_cast<std::uint8_t>(kOperatorExtraM1 | kOperatorExtraM2 |
+                                  kOperatorExtraM3 | kOperatorExtraM4 |
+                                  kOperatorExtraLM | kOperatorExtraRM);
+    allButtons.systemButtons =
+        static_cast<std::uint8_t>(kOperatorSystemFn |
+                                  kOperatorSystemTurbo |
+                                  kOperatorSystemGuide);
+    RawMotion buttonsMotion{};
+    OperatorTriggers decodedButtons{};
+    assert(parseOperatorReport(operatorReport(buttonsMotion, allButtons),
+                               buttonsMotion, decodedButtons) ==
+           OperatorParse::Motion);
+    assert(decodedButtons == allButtons);
+    assert(decodedButtons.extraButtons == 0xFC);
+    assert(decodedButtons.systemButtons == 0x0B);
+
+    OperatorTriggers untouchedTriggers{};
+    untouchedTriggers.left = 9;
+    untouchedTriggers.right = 9;
+    untouchedTriggers.extraButtons = 0x04;
+    auto corruptedTriggers = operatorReport(expected, expectedTriggers);
+    corruptedTriggers[32] ^= 0x08;
+    assert(parseOperatorReport(corruptedTriggers, triggerMotion, untouchedTriggers) ==
+           OperatorParse::InvalidChecksum);
+    assert(untouchedTriggers.left == 9 && untouchedTriggers.right == 9);
+    assert(untouchedTriggers.extraButtons == 0x04);
+
     RawMotion untouched{};
     untouched.gyro = {7, 7, 7};
     auto badChecksum = report;
@@ -132,28 +190,28 @@ int main() {
     rest.gyro = {3, -2, 1};
     rest.accel = {0, 0, 4500};
     const auto converted = convertMotion(rest);
-    assert(converted.gyroX == -2);
-    assert(converted.gyroY == -3);
-    assert(converted.gyroZ == -1);
+    assert(converted.gyroX == 3);
+    assert(converted.gyroY == 1);
+    assert(converted.gyroZ == 2);
     assert(converted.accelX == 0);
-    assert(converted.accelY == 9459);
+    assert(converted.accelY == 7749);
     assert(converted.accelZ == 0);
 
     RawMotion lying{};
     lying.accel = {0, -4500, 0};
-    assert(convertMotion(lying).accelZ == 9459);
+    assert(convertMotion(lying).accelZ == 7749);
 
     RawMotion oneG{};
     oneG.accel = {0, 0, 4758};
     const auto oneGConverted = convertMotion(oneG);
-    assert(oneGConverted.accelY >= 9995 && oneGConverted.accelY <= 10005);
+    assert(oneGConverted.accelY >= 8187 && oneGConverted.accelY <= 8197);
 
     RawMotion saturated{};
     saturated.gyro = {-32768, -32768, -32768};
     saturated.accel = {32767, -32768, -32768};
     const auto clamped = convertMotion(saturated);
     assert(clamped.gyroX == -32768);
-    assert(clamped.gyroY == 32767);
+    assert(clamped.gyroY == -32768);
     assert(clamped.gyroZ == 32767);
     assert(clamped.accelX == 32767);
     assert(clamped.accelY == -32768);
@@ -176,8 +234,39 @@ int main() {
     outOfRange.gyroSource = {9, 4, 5};
     const auto wrapped = convertMotion(sample, outOfRange);
     assert(wrapped.gyroX == sample.gyro[0]);
-    assert(wrapped.gyroY == -sample.gyro[1]);
+    assert(wrapped.gyroY == sample.gyro[1]);
     assert(wrapped.gyroZ == -sample.gyro[2]);
+
+    using Axes = std::array<std::int16_t, 3>;
+    const auto gyroOf = [](const Axes& gyro, std::uint8_t deviceType,
+                           std::uint16_t firmwareMain) {
+        RawMotion input{};
+        input.gyro = gyro;
+        RawMotion parsed{};
+        assert(parseOperatorReport(operatorReport(input), parsed) == OperatorParse::Motion);
+        const auto motion = convertMotion(parsed, calibrationFor(deviceType, firmwareMain));
+        return Axes{motion.gyroX, motion.gyroY, motion.gyroZ};
+    };
+    const Axes usbEdgeUp{700, 0, 0};
+    const Axes turnLeft{0, 0, 900};
+    const Axes rightGripDown{0, 500, 0};
+    for (const std::uint8_t deviceType :
+         std::array<std::uint8_t, 2>{kDeviceType, kCustomEditionDeviceType}) {
+        for (const std::uint16_t firmware :
+             std::array<std::uint16_t, 3>{0x9076, 0x9086, 0x0000}) {
+            assert((gyroOf(usbEdgeUp, deviceType, firmware) == Axes{700, 0, 0}));
+            assert((gyroOf(turnLeft, deviceType, firmware) == Axes{0, 900, 0}));
+            assert((gyroOf(rightGripDown, deviceType, firmware) == Axes{0, 0, -500}));
+        }
+    }
+    for (const std::uint16_t firmware : std::array<std::uint16_t, 3>{0x9050, 0x9068, 0x9075}) {
+        assert((gyroOf({10, 20, 30}, kDeviceType, firmware) == Axes{20, -10, -30}));
+    }
+    const auto customCal = calibrationFor(kCustomEditionDeviceType, 0x9068);
+    const auto customConverted = convertMotion(sample, customCal);
+    assert(customConverted.gyroX == 10);
+    assert(customConverted.gyroY == -30);
+    assert(customConverted.gyroZ == -20);
 
     return 0;
 }

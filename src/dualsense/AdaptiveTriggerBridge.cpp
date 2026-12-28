@@ -179,7 +179,7 @@ void AdaptiveTriggerBridge::stepPeriodic(std::chrono::steady_clock::time_point n
                 periodicTransitions_.fetch_add(1, std::memory_order_relaxed);
             }
         }
-        if (command && !send(scaleTriggerStrength(*command, strengthPercent_), 0)) return;
+        if (command && !sendScaled(*command, 0)) return;
     }
 }
 
@@ -206,14 +206,21 @@ void AdaptiveTriggerBridge::applySynthetic(TriggerSide side,
     if (effect[0] == 0) return;
     auto translated = translateAdaptiveTrigger(side, effect, 0);
     if (!translated) return;
-    *translated = scaleTriggerStrength(*translated, strengthPercent_);
+    const auto raw = *translated;
+    const auto index = side == TriggerSide::Left ? 0U : 1U;
     std::lock_guard sendLock(sendMutex_);
+    *translated = scaleTriggerStrength(raw, strengthPercent_.load(std::memory_order_relaxed));
+    bool changed = false;
     {
         std::lock_guard lock(stateMutex_);
+        // Strength changes must rescale this synthetic output instead of
+        // replaying a stale native raw command over it.
+        lastRaw_[index] = raw;
+        lastRawSynthetic_[index] = true;
         auto& previous = side == TriggerSide::Left ? lastLeft_ : lastRight_;
-        if (previous == translated) return;
+        changed = previous != translated;
     }
-    (void)send(*translated, 0, true);
+    if (changed) (void)send(*translated, 0, true);
 }
 
 void AdaptiveTriggerBridge::recordBlock(TriggerSide side, std::uint8_t enableBits,
@@ -295,9 +302,10 @@ void AdaptiveTriggerBridge::apply(TriggerSide side, std::uint8_t enableBits,
         auto& armed = armedBow_[index];
         auto& armedZone = armedZones_[index];
         auto& armedPeriodic = armedPeriodic_[index];
-        if ((bow && armed && armed->effect == effect) ||
-            (zones && armedZone && armedZone->effect == effect) ||
-            (periodic && armedPeriodic && armedPeriodic->effect == effect)) {
+        if (!lastRawSynthetic_[index] &&
+            ((bow && armed && armed->effect == effect) ||
+             (zones && armedZone && armedZone->effect == effect) ||
+             (periodic && armedPeriodic && armedPeriodic->effect == effect))) {
             deduplicated_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
@@ -336,9 +344,13 @@ void AdaptiveTriggerBridge::apply(TriggerSide side, std::uint8_t enableBits,
     if (bow) *translated = bow->draw;
     if (zoneCommand) *translated = *zoneCommand;
     if (periodicCommand) *translated = *periodicCommand;
-    *translated = scaleTriggerStrength(*translated, strengthPercent_);
+    const auto rawCommand = *translated;
+    *translated = scaleTriggerStrength(*translated, strengthPercent_.load(std::memory_order_relaxed));
     {
         std::lock_guard lock(stateMutex_);
+        const auto index = side == TriggerSide::Left ? 0U : 1U;
+        lastRaw_[index] = rawCommand;
+        lastRawSynthetic_[index] = false;
         auto& previous = side == TriggerSide::Left ? lastLeft_ : lastRight_;
         if (previous == translated) {
             deduplicated_.fetch_add(1, std::memory_order_relaxed);
@@ -352,6 +364,40 @@ void AdaptiveTriggerBridge::apply(TriggerSide side, std::uint8_t enableBits,
         normal_.fetch_add(1, std::memory_order_relaxed);
     } else {
         active_.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+bool AdaptiveTriggerBridge::sendScaled(const ForceTriggerCommand& raw, std::uint8_t dualSenseType) {
+    {
+        std::lock_guard lock(stateMutex_);
+        const auto index = raw.side == TriggerSide::Left ? 0U : 1U;
+        lastRaw_[index] = raw;
+        lastRawSynthetic_[index] = false;
+    }
+    return send(scaleTriggerStrength(raw, strengthPercent_.load(std::memory_order_relaxed)),
+                dualSenseType);
+}
+
+void AdaptiveTriggerBridge::setStrengthPercent(unsigned percent) {
+    const unsigned bounded = (std::min)(percent, 100U);
+    strengthPercent_.store(bounded, std::memory_order_relaxed);
+    if (quiesced_.load(std::memory_order_relaxed) || failed_.load(std::memory_order_relaxed)) return;
+    std::lock_guard sendLock(sendMutex_);
+    for (const auto side : {TriggerSide::Left, TriggerSide::Right}) {
+        const auto index = side == TriggerSide::Left ? 0U : 1U;
+        std::optional<ForceTriggerCommand> command;
+        bool synthetic = false;
+        {
+            std::lock_guard lock(stateMutex_);
+            const auto& raw = lastRaw_[index];
+            if (!raw) continue;
+            const auto scaled = scaleTriggerStrength(*raw, bounded);
+            const auto& previous = index == 0 ? lastLeft_ : lastRight_;
+            if (previous == scaled) continue;
+            command = scaled;
+            synthetic = lastRawSynthetic_[index];
+        }
+        if (!send(*command, 0, synthetic)) return;
     }
 }
 
@@ -413,7 +459,7 @@ void AdaptiveTriggerBridge::updateTriggerPositions(std::uint8_t left, std::uint8
             }
         }
         if (command) {
-            const bool sent = send(scaleTriggerStrength(*command, strengthPercent_), 0);
+            const bool sent = sendScaled(*command, 0);
             recordLatency(zoneLatencySamples_, zoneLatencyTotalUs_, zoneLatencyMaxUs_,
                           std::chrono::steady_clock::now() - entered);
             if (!sent) return;

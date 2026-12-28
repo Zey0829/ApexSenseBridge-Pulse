@@ -1,7 +1,9 @@
 #pragma once
 
 #include "dualsense/TouchpadGestureProfile.h"
+#include "dualsense/TouchpadStickMapper.h"
 #include "dualsense/VirtualDualSense.h"
+#include "platform/RearButtonBindings.h"
 
 #include <chrono>
 #include <array>
@@ -47,6 +49,9 @@ struct BridgeCommandOptions {
     bool verifyVirtualInput = false;
     asb::dualsense::TouchpadGestureProfile touchpadProfile =
         asb::dualsense::TouchpadGestureProfile::None;
+    asb::dualsense::TouchpadStickMode touchpadStickMode =
+        asb::dualsense::TouchpadStickMode::Off;
+    std::uint16_t touchpadStickButtons = asb::dualsense::kTouchpadStickButtonFn;
     unsigned int hapticThresholdPercent = 12;
     unsigned int triggerStrengthPercent = 100;
     unsigned int vibrationStrengthPercent = 100;
@@ -61,6 +66,14 @@ struct BridgeCommandOptions {
     unsigned int apex4GyroStrengthPercent = 100;
     unsigned int apex4GyroYawStrengthPercent = 100;
     bool hapticThresholdExplicit = false;
+    bool speakerAudioRouting = false;
+    std::string speakerAudioOutputDeviceId;
+    bool speakerAudioOutputExplicit = false;
+    unsigned speakerAudioGainPercent = 100;
+    bool speakerAudioGainExplicit = false;
+    bool microphoneAudioRouting = false;
+    std::string microphoneAudioDeviceId;
+    bool microphoneAudioDeviceExplicit = false;
     std::optional<unsigned int> xinputIndex;
     std::optional<std::string> sessionToken;
     std::optional<std::uint32_t> sessionOwnerProcessId;
@@ -68,6 +81,7 @@ struct BridgeCommandOptions {
     std::filesystem::path telemetryJson;
     // APEX4, APEX5, APEX6. Applied only after the device identity is verified.
     std::array<std::optional<ControllerCalibration>, 3> controllerCalibrations;
+    asb::platform::rear::RearButtonBindings rearButtonBindings{};
 };
 
 [[nodiscard]] bool applyControllerCalibration(
